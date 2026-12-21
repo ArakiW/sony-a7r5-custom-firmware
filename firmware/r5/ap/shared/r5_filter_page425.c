@@ -6,6 +6,7 @@
 #include "r5_uhdr_runtime.h"
 #include "r5_pro_tools.h"
 #include "r5_stack_runtime.h"
+#include "r5_dcal.h"
 #include <stdint.h>
 #include <stddef.h>
 extern char r5_filter_page_anchor[];
@@ -330,6 +331,10 @@ static uint64_t sound_menu_event(uint64_t controller,uint64_t message,uint64_t c
    }
    if(r5_stack_pxshift_gui_changed()){
     ((F2)A(0x1bdfb0c))(controller,R5_PXSHIFT_MENU_ID);
+    dirty=1;
+   }
+   if(r5_dcal_menu_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_DCAL_MENU_ID);
     dirty=1;
    }
    static unsigned last_constraint_sig;

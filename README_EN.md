@@ -28,7 +28,9 @@ For the companion flashing workbench, pure stock v4.00 updater trust installer (
 | **3. Panasonic-Style Pro Tools Suite** | ✅ Integrated into the native Live View GFX pipeline ([`r5_pro_tools.c`](firmware/r5/ap/r5_pro_tools.c), [`ui_draw.c`](firmware/r5/ap/shared/ui_draw.c)):<br>• **Rangefinder Brightlines (`0x63c`)**: Full-frame viewfinder with `1.25x / 1.5x / 2.0x` brightline frames or dimmed outside mask, plus optional **lossless DCT crop** (`38MP / 26MP / 15MP` saved to `SD:/CROP/` with zero re-compression loss)<br>• **Spot Luminance & WB Color Meter (`0x63d`)**: Center crosshair showing live `IRE%`, CP raw Bayer RGB gray-card Kelvin (`K`), and `A/B · G/M` white-balance shift<br>• **Multiple Exposure w/ Live Ghost (`0x63e`)**: Displays a 50% translucent ghost preview of Shot 1 in EVF/LCD while composing Shot 2, blending in-camera (`Average / Lighten / Screen / Additive`) to `SD:/MEXP/` |
 | **4. Custom Focus Confirm Sound (AF-S / AF-C) + Independent Volume** | ✅ Adds **`Custom Focus Sound` (`0x639`)** and **`Custom Focus Volume` (`0x63a`, 10%–100%)** under Sound Options sharing SD root `.R5S` clips:<br>• CP single-page resident guard isolates shutter and focus playback slots cleanly<br>• Fixes rapid sound-switching drop-outs and 16-shot burst tail-frame audio pop ([`r5_shutter_scheduler.c`](firmware/r5/ap/shared/r5_shutter_scheduler.c), [`r5_sound_gain.c`](firmware/r5/build_support/cp_aux/r5_sound_gain.c)) |
 | **5. Dual-Layer Strong Constraints & 4-Way Mutual Exclusion** | ✅ Direct read-only native getters (Drive Mode / Pixel Shift / File Format):<br>• **Prerequisite Gating**: Automatically grays out unavailable menu rows with exact bottom-bar guidance when prerequisites aren't met<br>• **4-Way Auto Mutual Exclusion**: Enabling any computational writer (Ultra HDR / MEXP / Lossless Crop / Focus Stack / Pixel Shift) cleanly disables conflicting writers automatically |
-| **6. Full Upstream Hearts-Ace v4.80 Baseline** | ✅ Retains 100% of upstream features: 30-slot Custom Looks (`R5NATIVE.BIN`), FL2/FL3, Fn 24-slot persistence, Waveform V2 + histogram level line, 6 custom aspect ratios + grid follow, A7CR 2.01 AI Auto Subject Recognition, LA-EA5 / 3rd-party lens AF unlock, and per-lens WB calibration (`LENSWB.BIN`) |
+| **6. 3-Page (36-Slot) Swipe Fn Menu (Ver. 4.14)** | ✅ Expands the native 12-slot Fn menu to **3 pages × 12 slots = 36 slots** ([`r5_fn_pages.c`](firmware/r5/ap/r5_fn_pages.c)):<br>• **Page 1 (slots 1–12)**: 100% untouched stock Sony NVRAM<br>• **Page 2 (slots 13–24)**: Pre-populated with all 12 custom features; **Page 3 (slots 25–36)**: 12 native photography shortcuts; Pages 2 & 3 persist atomically in eMMC `FN3CFG.BIN`<br>• **Swipe Left/Right + Click-Cancel + `Trash/C4` Physical Fallback**: Flip pages cleanly in both `SCREEN_FN` and `Fn Menu Settings` with live `FN 1/3`–`FN 3/3` HUD indicator; all 12 custom features are assignable to any slot |
+| **7. DCL2 v2 LCD Hardware Display Calibration (`0x641` · Ver. 4.14)** | ✅ Ports upstream's 14-round real-camera closed-loop calibrated (`ΔE₀₀ = 0.70`) `DCL2 v2` LCD pipeline ([`r5_dcal.c`](firmware/r5/ap/r5_dcal.c), [`wfm2_cp.c`](firmware/r5/waveform/source/wfm2_cp.c)):<br>• Adds **`Display Calibration` (`0x641`)** under `Setup → Finder/Monitor`; cold-boot imports 800 B [`dcal/DCAL.BIN`](dcal/DCAL.BIN) from SD root with instant live On/Off toggle<br>• 6 VPH P1 hooks (RGB Gain / 3×3 MTX2 / 49×3 Gamma / 4-quadrant YCbCr chroma / nonlinear enhancer) + ILI7807 MIPI DSI `0x55` override; EVF remains 100% factory passthrough alongside Spot Meter |
+| **8. Full Upstream Hearts-Ace v4.80 Baseline** | ✅ Retains 100% of upstream features: 30-slot Custom Looks (`R5NATIVE.BIN`), FL2/FL3, Fn 24-slot persistence, Waveform V2 + histogram level line, 6 custom aspect ratios + grid follow, A7CR 2.01 AI Auto Subject Recognition, LA-EA5 / 3rd-party lens AF unlock, and per-lens WB calibration (`LENSWB.BIN`) |
 
 ---
 
@@ -43,6 +45,8 @@ For the companion flashing workbench, pure stock v4.00 updater trust installer (
 | **Auto Focus Stacking** | `0x63f` | `Shooting → Drive Mode` (bottom) | Requires Drive Mode = Focus Bracket + `JPG` | `SD:/FSTACK/` or In-Album |
 | **Multi-Shot Pixel Shift** | `0x640` | `Shooting → Drive Mode` (bottom) | Requires Pixel Shift Multi Shooting (4 or 16-shot); 4-shot 61MP True-RGB / 8-shot 120MP / 12-shot 180MP / 16-shot 240.8MP / 16-shot 61MP dual supersample | `SD:/PXSHIFT/` (In-Album with `RAW+JPG`) |
 | **Custom Focus Sound / Vol** | `0x639` / `0x63a` | `Setup → Sound Option` (bottom) | Cold-boot loads `.R5S` files from SD root | Camera speaker |
+| **LCD Calibration (DCL2 v2)** | `0x641` | `Setup → Finder/Monitor` (bottom) | Cold-boot loads 800 B `DCAL.BIN` from SD root | LCD calibrated live; EVF 100% factory passthrough |
+| **3-Page Swipe Fn Menu** | — | Press `Fn` or `Setup → Operation Customize → Fn Menu Settings` | Swipe LCD left/right or press `Trash/C4` (`1/3`–`3/3`) | Page 1 stock NVRAM; Pages 2/3 eMMC `FN3CFG.BIN` |
 
 ---
 
@@ -51,8 +55,8 @@ For the companion flashing workbench, pure stock v4.00 updater trust installer (
 ```mermaid
 flowchart TB
     subgraph Camera["Sony A7R V (AP ARM64 + CP RTOS)"]
-        UI["Native Menus & LiveView GFX<br/>0x635..0x640 · Constraint Gates"]
-        CP["CP Co-Processor<br/>Bayer Meter · Safe Audio Page · 3D LUT"]
+        UI["Native Menus & LiveView GFX<br/>0x635..0x641 · 3-Page Fn · Constraints"]
+        CP["CP Co-Processor<br/>DCL2 v2 LCD Cal · Spot Meter · Audio · 3D LUT"]
         Shot["Shutter / Exposure Events<br/>Non-Blocking Atomic Sequence"]
         Worker["Low-Priority Worker (SCHED_OTHER)"]
         Mutex["4-Way Auto Mutual Exclusion<br/>Ultra HDR / MEXP / Crop / Stack / 240MP"]

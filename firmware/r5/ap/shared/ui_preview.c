@@ -3,6 +3,7 @@
  * retained across unlock; drawing uses scalar snapshots only. */
 #include "ui_preview.h"
 #include "r5_pro_tools.h"
+#include "r5_fn_pages.h"
 
 extern void r5_ui_native_guide_producer(void *, void *, void *, const void *);
 extern void r5_ui_native_guide_body(void *, void *, void *, const void *);
@@ -30,9 +31,10 @@ static uint32_t g_ui_diag_tick_fires;
 
 void r5_ui_gui_tick(void) {
     r5_ui_native_gui_tick_orig();
-    uint32_t rev = r5_pro_overlay_revision();
+    r5_fn_ui_tick();
+    uint32_t rev = r5_pro_overlay_revision() + r5_fn_ui_revision();
     if (rev != g_pro_gui_tick_rev) {
-        uint32_t active = (uint32_t)r5_pro_any_overlay_active();
+        uint32_t active = (uint32_t)(r5_pro_any_overlay_active() || r5_fn_screen_active());
         g_pro_gui_tick_rev = rev;
         if (active || g_pro_gui_was_active) {
             g_pro_gui_was_active = active;
@@ -67,7 +69,7 @@ static unsigned guide_model(void *presenter, unsigned row, unsigned page) {
     unsigned allowed = page ? r5_ui_original_guide_model_1(presenter, row) :
                               r5_ui_original_guide_model_0(presenter, row);
     uint32_t selected = r5_aspect_token();
-    int pro_on = r5_pro_any_overlay_active();
+    int pro_on = r5_pro_any_overlay_active() || r5_fn_screen_active();
     if (allowed || row != (page ? 3u : 4u) || (!r5_ui_selection_id(selected) && !pro_on) ||
         get32(presenter, page ? 0x478c0 : 0x4ff14) != 16) return allowed;
     unsigned char *parameters = getptr(presenter, page ? 0x1e0 : 0x270);
@@ -99,7 +101,7 @@ void r5_ui_guide_produce(void *context, void *parameter, void *changed, const vo
     uint32_t disp_mode = get32(snapshot, 0x24d8);
     int has_aspect = (r5_ui_selection_id(selected) != 0u) &&
                      disp_mode == 2u && get32(snapshot, 0x24b0) == 0u;
-    int has_pro = r5_pro_any_overlay_active() && (disp_mode == 2u || disp_mode == 4u);
+    int has_pro = (r5_pro_any_overlay_active() || r5_fn_screen_active()) && (disp_mode == 2u || disp_mode == 4u);
     if (!s || (!has_aspect && !has_pro)) {
         r5_ui_native_guide_producer(context, parameter, changed, snapshot); return;
     }
@@ -134,7 +136,7 @@ void r5_ui_guide_update(void *owner) {
     uint32_t selected = r5_aspect_token();
     int has_aspect = (s && s->token && s->token == selected && r5_ui_selection_id(selected) &&
                       parameter[0x2c] && parameter[0x44]);
-    int has_pro = (s && r5_pro_any_overlay_active() && parameter[0x2c] && parameter[0x44]);
+    int has_pro = (s && (r5_pro_any_overlay_active() || r5_fn_screen_active()) && parameter[0x2c] && parameter[0x44]);
 
     if (!has_pro) {
         if (slot_idx < 12u) r5_ui_destroy_pro_slot(owner, slot_idx);

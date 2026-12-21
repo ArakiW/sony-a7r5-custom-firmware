@@ -785,7 +785,7 @@ static void *r5_uhdr_thread_main(void *arg) {
       LOAD(&g_mode), hwm_dir[s], hwm_file[s], LOAD(&g_badge_cnt),
       r5_stack_fstack_mode(), r5_stack_pxshift_mode()
      };
-     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_413", 0, 0, bv, 6)) {
+     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_414", 0, 0, bv, 6)) {
       boot_logged_mask |= dbit;
      }
     } else if (dbit) {

@@ -5,8 +5,8 @@
   "offline_only": true,
   "device_acceptance_tested": false,
   "components": {
-    "AP": "dd7ff9459f1eb23580fce845e0e6a123bb023c0e114e2c71ff5039e816233a2a",
-    "CP": "3414d119c24a60d86cd962632845c2be1770864d692842f91ac368235b263a7f",
+    "AP": "84770983bbe2bebb9568970714f19580392dcb823c9b41ff32054d4168fbecee",
+    "CP": "ec5a9dc0b1ea9148193ad6c320083b00773fc841acf90ed713bbfdd15d84e740",
     "AVCAM": "98eabb3965487e75aadc12518a0821290e4a05994755fa6eea0a13d9ce2d4594",
     "MPR": "0448a14ce06383128c6afc89fdf64be9523fc08190e506cb4d63839116da7709"
   },
@@ -229,6 +229,7 @@
   ],
   "notes": [
     "4.50+dcal: merged upstream R5 4.81 LCD-only VPH P1 hardware display calibration (712B DCL2 root DCAL.BIN, native menu 0x641 \u5c4f\u5e55\u6821\u8272 in Group 0x38 slot 13, 8 KiB CP RX + 4 KiB RW, 3 VPH P1 hooks at 0x00bef1e0..0x00bef1f8, EVF 100% factory passthrough).",
-    "4.51 fix: reverted CP back to proven 4.49 single-4KiB-page layout (3666 B, 0x01af9000..0x01afa000 RX, 0x01afa000..0x01afb000 RW), removed untested msaout SA dereference and 4.81 DCAL VPH hooks to fix 4.50 LiveView garbled-screen bootloop; retains all safe 4.50 AP features (fast -O2 15MP Night HDR, standalone Focus Stacking 0x63f, standalone 240MP/61MP Pixel Shift 0x640)."
+    "4.51 fix: reverted CP back to proven 4.49 single-4KiB-page layout (3666 B, 0x01af9000..0x01afa000 RX, 0x01afa000..0x01afb000 RW), removed untested msaout SA dereference and 4.81 DCAL VPH hooks to fix 4.50 LiveView garbled-screen bootloop; retains all safe 4.50 AP features (fast -O2 15MP Night HDR, standalone Focus Stacking 0x63f, standalone 240MP/61MP Pixel Shift 0x640).",
+    "4.14: added 3-page (36-slot) Swipe Fn menu (r5_fn_pages.c, Page 1 stock NVRAM + Pages 2/3 eMMC FN3CFG.BIN, swipe left/right + Trash/C4 fallback + FN 1/3..3/3 pill + editable in Fn Menu Settings) and 14-round verified DCL2 v2 LCD hardware calibration (0x641, 800B DCAL.BIN, 6 VPH P1 hooks + ILI7807 DSI 0x55 override, EVF 100% factory passthrough, safe Spot Meter preserved without msaout dereference)."
   ]
 }

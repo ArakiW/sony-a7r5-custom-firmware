@@ -3,9 +3,11 @@
 #include "r5_filter_runtime.h"
 #include "r5sound_runtime.h"
 #include "r5_lenswb.h"
+#include "r5_dcal.h"
 #include "r5_uhdr_runtime.h"
 #include "r5_pro_tools.h"
 #include "r5_stack_runtime.h"
+#include "r5_fn_pages.h"
 extern void *r5_stage411_dlsym(void *,const char *);
 extern void *r5_stage411_child(void *);
 #define LOAD(p) __atomic_load_n((p),__ATOMIC_ACQUIRE)
@@ -44,7 +46,7 @@ void *r5_stage421_loop(void *state){
     if(!sleep)return 0;
     for(;;){
         if(r5_session_prepare()){ready=r5_stage411_child(state)!=0;if(ready)r5sound_boot();r5_session_finish();}
-        r5_filter_service();r5_lenswb_service();r5_uhdr_service();r5_pro_service();r5_stack_service();pause.ns=ready&&r5sound_service()?10000000:100000000;
+        r5_filter_service();r5_lenswb_service();r5_dcal_service();r5_uhdr_service();r5_pro_service();r5_stack_service();r5_fn_service();pause.ns=ready&&r5sound_service()?10000000:100000000;
         if(sleep(&pause,0))return 0;
     }
 }
