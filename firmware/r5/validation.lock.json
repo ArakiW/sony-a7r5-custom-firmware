@@ -5,7 +5,7 @@
   "offline_only": true,
   "device_acceptance_tested": false,
   "components": {
-    "AP": "1f11b8b3ad5e228dca6818d9dc1bfc63cbf4eab4022dacc89ba4c8a1257c0941",
+    "AP": "dd7ff9459f1eb23580fce845e0e6a123bb023c0e114e2c71ff5039e816233a2a",
     "CP": "3414d119c24a60d86cd962632845c2be1770864d692842f91ac368235b263a7f",
     "AVCAM": "98eabb3965487e75aadc12518a0821290e4a05994755fa6eea0a13d9ce2d4594",
     "MPR": "0448a14ce06383128c6afc89fdf64be9523fc08190e506cb4d63839116da7709"

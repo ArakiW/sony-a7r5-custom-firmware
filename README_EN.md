@@ -41,7 +41,7 @@ For the companion flashing workbench, pure stock v4.00 updater trust installer (
 | **Rangefinder Brightlines** | `0x63c` | `Shooting → Image Quality/Rec` (below APS-C) | Overlay always available; `+Lossless Crop` requires `JPG` | `SD:/CROP/` |
 | **Spot Meter / WB Meter** | `0x63d` | `Exposure/Color → Zebra Display` | Always available | Live EVF / LCD HUD |
 | **Auto Focus Stacking** | `0x63f` | `Shooting → Drive Mode` (bottom) | Requires Drive Mode = Focus Bracket + `JPG` | `SD:/FSTACK/` or In-Album |
-| **240MP Pixel Shift Synth** | `0x640` | `Shooting → Drive Mode` (bottom) | Requires Pixel Shift Multi Shooting (4-shot or 16-shot) | `SD:/PXSHIFT/` (+61MP preview) |
+| **Multi-Shot Pixel Shift** | `0x640` | `Shooting → Drive Mode` (bottom) | Requires Pixel Shift Multi Shooting (4 or 16-shot); 4-shot 61MP True-RGB / 8-shot 120MP / 12-shot 180MP / 16-shot 240.8MP / 16-shot 61MP dual supersample | `SD:/PXSHIFT/` (In-Album with `RAW+JPG`) |
 | **Custom Focus Sound / Vol** | `0x639` / `0x63a` | `Setup → Sound Option` (bottom) | Cold-boot loads `.R5S` files from SD root | Camera speaker |
 
 ---
@@ -65,7 +65,7 @@ flowchart TB
     Mutex --> Worker
     Worker -->|"Ultra HDR / 15MP Night"| SD1["SD:/UHDR/ + 3-Entry MPF"]
     Worker -->|"Focus Stack (<=4 FDs)"| SD2["SD:/FSTACK/"]
-    Worker -->|"4/16-Shot Pixel Shift (<=3 FDs)"| SD3["SD:/PXSHIFT/ (240.8MP + 61MP)"]
+    Worker -->|"4/8/12/16-Shot Pixel Shift (<=3 FDs)"| SD3["SD:/PXSHIFT/ (61MP/120MP/180MP/240.8MP)"]
     Worker -->|"MEXP / Lossless DCT Crop"| SD4["SD:/MEXP/ · SD:/CROP/"]
     SD1 -->|"eMMC v2 Index"| Badge
 ```

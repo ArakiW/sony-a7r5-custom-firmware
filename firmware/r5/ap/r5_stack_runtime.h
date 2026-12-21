@@ -9,8 +9,8 @@
  * Ver. 4.50 Standalone Stacking Suite (Placed inside 拍摄 -> 驱动模式, gid=0x05):
  *  - MID 0x63f: 智能景深合成 (Auto Focus Stacking: 15MP Fast / 61MP Full / Album View)
  *      Rows: 0x1720..0x1723 (4 rows), Res: 0x02ff4800..0x02ff4806
- *  - MID 0x640: 2.4亿高像素合成 (Auto 4/16-Shot Pixel Shift Streaming Synthesis)
- *      Rows: 0x1730..0x1733 (4 rows), Res: 0x02ff4820..0x02ff4826
+ *  - MID 0x640: 多帧高像素合成 (Auto 4/8/12/16-Shot Pixel Shift Streaming Synthesis)
+ *      Rows: 0x1730..0x1736 (7 rows), Res: 0x02ff4820..0x02ff482f
  * ============================================================================ */
 
 #define R5_FSTACK_MENU_ID          0x63fu
@@ -22,10 +22,10 @@
 
 #define R5_PXSHIFT_MENU_ID         0x640u
 #define R5_PXSHIFT_ROW_FIRST       0x1730u
-#define R5_PXSHIFT_ROW_COUNT       4u
+#define R5_PXSHIFT_ROW_COUNT       7u
 #define R5_PXSHIFT_TITLE_RESOURCE  0x02ff4820u
-#define R5_PXSHIFT_NAME_RESOURCE   0x02ff4821u /* +0..+3 */
-#define R5_PXSHIFT_HELP_RESOURCE   0x02ff4826u
+#define R5_PXSHIFT_NAME_RESOURCE   0x02ff4821u /* +0..+6 */
+#define R5_PXSHIFT_HELP_RESOURCE   0x02ff482fu
 
 extern unsigned char r5_fstack_menu_descriptor[0xc0];
 extern unsigned char r5_pxshift_menu_descriptor[0xc0];

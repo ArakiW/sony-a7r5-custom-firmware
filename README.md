@@ -41,7 +41,7 @@
 | **旁轴亮线模式** | `0x63c` | `拍摄 → 图像质量/录制`（APS-C 下方） | 纯亮线/暗边随时可用；`+无损裁切` 需含 `JPG` | `SD:/CROP/` |
 | **像素测光/色温表** | `0x63d` | `曝光/颜色 → 斑马线显示`（斑马线下方） | 无限制，随时可用 | EVF / LCD 实时叠加 |
 | **智能景深合成** | `0x63f` | `拍摄 → 驱动模式` 列表底部 | 需「驱动模式 = 对焦包围」且格式含 `JPG` | `SD:/FSTACK/` 或相册直看 |
-| **2.4亿高像素合成** | `0x640` | `拍摄 → 驱动模式` 列表底部 | 需开启「像素转换多重拍摄」（4 张或 16 张） | `SD:/PXSHIFT/`（+61MP 预览） |
+| **多帧高像素合成** | `0x640` | `拍摄 → 驱动模式` 列表底部 | 需开启「像素转换多重拍摄」（4 张或 16 张）；支持 4 张 61MP 色彩超采 / 8 张 1.2 亿 / 12 张 1.8 亿 / 16 张 2.4 亿 / 16 张 61MP 双超采 | `SD:/PXSHIFT/`（`RAW+JPG` 可相册直看） |
 | **自定义对焦音 / 音量** | `0x639` / `0x63a` | `设置 → 声音选项` 底部 | SD 根目录放置 `.R5S` 音频冷启动导入 | 机内扬声器实时播放 |
 
 ---
@@ -65,7 +65,7 @@ flowchart TB
     Mutex --> Worker
     Worker -->|"Ultra HDR / 15MP Night"| SD1["SD:/UHDR/ + 3-Entry MPF"]
     Worker -->|"Focus Stack (<=4 FDs)"| SD2["SD:/FSTACK/"]
-    Worker -->|"4/16-Shot Pixel Shift (<=3 FDs)"| SD3["SD:/PXSHIFT/ (240.8MP + 61MP)"]
+    Worker -->|"4/8/12/16-Shot Pixel Shift (<=3 FDs)"| SD3["SD:/PXSHIFT/ (61MP/120MP/180MP/240.8MP)"]
     Worker -->|"MEXP / Lossless DCT Crop"| SD4["SD:/MEXP/ · SD:/CROP/"]
     SD1 -->|"eMMC v2 索引"| Badge
 ```

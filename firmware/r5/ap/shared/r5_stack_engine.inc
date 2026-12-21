@@ -1743,28 +1743,35 @@ out_close:
  return ret;
 }
 
-static void ps_write_jpeg_headers(sjenc *enc, uint32_t w, uint32_t h, uint16_t orient) {
+static void ps_write_jpeg_headers(sjenc *enc, uint32_t w, uint32_t h, uint16_t orient, const char *desc) {
  uint8_t soi[2] = { 0xff, 0xd8 }; sj_bytes(enc, soi, 2);
- /* Clean minimal APP1 EXIF with Orientation + Make/Model/Software */
- uint8_t app1[132]; u_zero(app1, sizeof(app1));
- app1[0] = 0xff; app1[1] = 0xe1; wr16be(app1 + 2, 130);
+ /* Clean minimal APP1 EXIF with ImageDescription + Make/Model/Orientation/Software */
+ uint8_t app1[166]; u_zero(app1, sizeof(app1));
+ app1[0] = 0xff; app1[1] = 0xe1; wr16be(app1 + 2, 164);
  u_copy(app1 + 4, "Exif\0\0", 6);
- uint8_t *t = app1 + 10; /* TIFF base (122 bytes) */
+ uint8_t *t = app1 + 10; /* TIFF base (156 bytes) */
  t[0] = 'I'; t[1] = 'I'; t[2] = 42; t[3] = 0; t[4] = 8;
- /* 4 IFD0 tags: Make (0x10f), Model (0x110), Orientation (0x112), Software (0x131) */
- t[8] = 4;
- /* Tag 0: Make "SONY" @ +62 (5 bytes) */
- t[10] = 0x0f; t[11] = 0x01; t[12] = 2; t[14] = 5; t[18] = 62;
- /* Tag 1: Model "ILCE-7RM5" @ +68 (10 bytes) */
- t[22] = 0x10; t[23] = 0x01; t[24] = 2; t[26] = 10; t[30] = 68;
- /* Tag 2: Orientation (inline short) */
- t[34] = 0x12; t[35] = 0x01; t[36] = 3; t[38] = 1; t[42] = (uint8_t)(orient >= 1u && orient <= 8u ? orient : 1u);
- /* Tag 3: Software "R5-PXSHIFT-4.12" @ +80 (16 bytes) */
- t[46] = 0x31; t[47] = 0x01; t[48] = 2; t[50] = 16; t[54] = 80;
- u_copy(t + 62, "SONY", 5);
- u_copy(t + 68, "ILCE-7RM5", 10);
- u_copy(t + 80, "R5-PXSHIFT-4.12", 16);
- sj_bytes(enc, app1, 132);
+ /* 5 IFD0 tags (ascending): ImageDescription (0x10e), Make (0x10f), Model (0x110), Orientation (0x112), Software (0x131) */
+ t[8] = 5;
+ uint32_t dlen = 0;
+ if (desc) { while (dlen < 47u && desc[dlen]) { t[108u + dlen] = (uint8_t)desc[dlen]; dlen++; } }
+ t[108u + dlen] = 0; dlen++;
+ /* Tag 0: ImageDescription @ +108 (or inline if <= 4 bytes per TIFF spec) */
+ t[10] = 0x0e; t[11] = 0x01; t[12] = 2; t[14] = (uint8_t)dlen;
+ if (dlen > 4u) t[18] = 108;
+ else for (uint32_t k = 0; k < dlen; k++) t[18u + k] = t[108u + k];
+ /* Tag 1: Make "SONY" @ +74 (5 bytes) */
+ t[22] = 0x0f; t[23] = 0x01; t[24] = 2; t[26] = 5; t[30] = 74;
+ /* Tag 2: Model "ILCE-7RM5" @ +80 (10 bytes) */
+ t[34] = 0x10; t[35] = 0x01; t[36] = 2; t[38] = 10; t[42] = 80;
+ /* Tag 3: Orientation (inline short) */
+ t[46] = 0x12; t[47] = 0x01; t[48] = 3; t[50] = 1; t[54] = (uint8_t)(orient >= 1u && orient <= 8u ? orient : 1u);
+ /* Tag 4: Software "R5-PXSHIFT-4.13" @ +92 (16 bytes) */
+ t[58] = 0x31; t[59] = 0x01; t[60] = 2; t[62] = 16; t[66] = 92;
+ u_copy(t + 74, "SONY", 5);
+ u_copy(t + 80, "ILCE-7RM5", 10);
+ u_copy(t + 92, "R5-PXSHIFT-4.13", 16);
+ sj_bytes(enc, app1, 166);
  {
   uint8_t dqt[69]; dqt[0] = 0xff; dqt[1] = 0xdb; wr16be(dqt + 2, 67);
   dqt[4] = 0; for (int i = 0; i < 64; i++) dqt[5 + i] = q94_y_nat[zigzag[i]]; sj_bytes(enc, dqt, 69);
@@ -1827,44 +1834,69 @@ static inline __attribute__((always_inline)) int ps_srgb_lookup(const uint8_t *l
  return 255;
 }
 
-/* Pass 1: Demosaic Frame-0 bilinear once per raw row into L2-resident (f0_g, f0_rg, f0_bg) arrays */
+/* Pass 1: Demosaic Frame-0 bilinear + 3x3 same-channel Green spread (zero color bias,
+ * catches Nyquist/diagonal/step edges so static high-freq detail never false-triggers motion!) */
 static __attribute__((noinline)) void ps_demosaic_f0_row(
   const uint16_t * restrict q0m, const uint16_t * restrict q00, const uint16_t * restrict q0p,
   uint32_t base_w, uint32_t pr, float blk0, float blk1, float blk3,
-  float * restrict f0_g, float * restrict f0_rg, float * restrict f0_bg) {
+  float * restrict f0_g, float * restrict f0_rg, float * restrict f0_bg, float * restrict f0_sp) {
+ #define PS_MM5(a, b, c, d, e) do { \
+  uint16_t _lo = (a), _hi = (a); \
+  if ((b) < _lo) _lo = (b); else if ((b) > _hi) _hi = (b); \
+  if ((c) < _lo) _lo = (c); else if ((c) > _hi) _hi = (c); \
+  if ((d) < _lo) _lo = (d); else if ((d) > _hi) _hi = (d); \
+  if ((e) < _lo) _lo = (e); else if ((e) > _hi) _hi = (e); \
+  sp = (float)(_hi - _lo); \
+ } while (0)
+ #define PS_MM4(a, b, c, d) do { \
+  uint16_t _lo = (a), _hi = (a); \
+  if ((b) < _lo) _lo = (b); else if ((b) > _hi) _hi = (b); \
+  if ((c) < _lo) _lo = (c); else if ((c) > _hi) _hi = (c); \
+  if ((d) < _lo) _lo = (d); else if ((d) > _hi) _hi = (d); \
+  sp = (float)(_hi - _lo); \
+ } while (0)
+
  if (!pr) {
   for (uint32_t dx = 0; dx < base_w; dx += 2u) {
-   /* Even dx: Gr site */
+   float sp;
+   /* Even dx: Gr site (5 Green sites in 3x3: center + 4 corners) */
    float r = 0.5f * (float)(q00[dx] + q00[dx + 2u]) - blk0;
    float g = (float)q00[dx + 1u] - blk1;
    float b = 0.5f * (float)(q0m[dx + 1u] + q0p[dx + 1u]) - blk3;
    if (r < 0.0f) r = 0.0f; if (g < 0.0f) g = 0.0f; if (b < 0.0f) b = 0.0f;
-   f0_g[dx] = g; f0_rg[dx] = r - g; f0_bg[dx] = b - g;
-   /* Odd dx+1: R site */
+   PS_MM5(q00[dx + 1u], q0m[dx], q0m[dx + 2u], q0p[dx], q0p[dx + 2u]);
+   f0_g[dx] = g; f0_rg[dx] = r - g; f0_bg[dx] = b - g; f0_sp[dx] = sp;
+   /* Odd dx+1: R site (4 orthogonal Green sites in 3x3) */
    uint32_t dx1 = dx + 1u;
    r = (float)q00[dx1 + 1u] - blk0;
    g = 0.25f * (float)(q00[dx1] + q00[dx1 + 2u] + q0m[dx1 + 1u] + q0p[dx1 + 1u]) - blk1;
    b = 0.25f * (float)(q0m[dx1] + q0m[dx1 + 2u] + q0p[dx1] + q0p[dx1 + 2u]) - blk3;
    if (r < 0.0f) r = 0.0f; if (g < 0.0f) g = 0.0f; if (b < 0.0f) b = 0.0f;
-   f0_g[dx1] = g; f0_rg[dx1] = r - g; f0_bg[dx1] = b - g;
+   PS_MM4(q00[dx1], q00[dx1 + 2u], q0m[dx1 + 1u], q0p[dx1 + 1u]);
+   f0_g[dx1] = g; f0_rg[dx1] = r - g; f0_bg[dx1] = b - g; f0_sp[dx1] = sp;
   }
  } else {
   for (uint32_t dx = 0; dx < base_w; dx += 2u) {
-   /* Even dx: B site */
+   float sp;
+   /* Even dx: B site (4 orthogonal Green sites in 3x3) */
    float r = 0.25f * (float)(q0m[dx] + q0m[dx + 2u] + q0p[dx] + q0p[dx + 2u]) - blk0;
    float g = 0.25f * (float)(q00[dx] + q00[dx + 2u] + q0m[dx + 1u] + q0p[dx + 1u]) - blk1;
    float b = (float)q00[dx + 1u] - blk3;
    if (r < 0.0f) r = 0.0f; if (g < 0.0f) g = 0.0f; if (b < 0.0f) b = 0.0f;
-   f0_g[dx] = g; f0_rg[dx] = r - g; f0_bg[dx] = b - g;
-   /* Odd dx+1: Gb site */
+   PS_MM4(q00[dx], q00[dx + 2u], q0m[dx + 1u], q0p[dx + 1u]);
+   f0_g[dx] = g; f0_rg[dx] = r - g; f0_bg[dx] = b - g; f0_sp[dx] = sp;
+   /* Odd dx+1: Gb site (5 Green sites in 3x3: center + 4 corners) */
    uint32_t dx1 = dx + 1u;
    r = 0.5f * (float)(q0m[dx1 + 1u] + q0p[dx1 + 1u]) - blk0;
    g = (float)q00[dx1 + 1u] - blk1;
    b = 0.5f * (float)(q00[dx1] + q00[dx1 + 2u]) - blk3;
    if (r < 0.0f) r = 0.0f; if (g < 0.0f) g = 0.0f; if (b < 0.0f) b = 0.0f;
-   f0_g[dx1] = g; f0_rg[dx1] = r - g; f0_bg[dx1] = b - g;
+   PS_MM5(q00[dx1 + 1u], q0m[dx1], q0m[dx1 + 2u], q0p[dx1], q0p[dx1 + 2u]);
+   f0_g[dx1] = g; f0_rg[dx1] = r - g; f0_bg[dx1] = b - g; f0_sp[dx1] = sp;
   }
  }
+ #undef PS_MM5
+ #undef PS_MM4
 }
 
 /* Pass 2: Synthesize ONE Pixel-Shift group row with 4-wide NEON SIMD & zero-division static fast path */
@@ -1872,6 +1904,7 @@ static __attribute__((noinline)) void ps_synth_group_row(
   const uint16_t * restrict p0, const uint16_t * restrict p1,
   const uint16_t * restrict p2, const uint16_t * restrict p3,
   const float * restrict f0_g, const float * restrict f0_rg, const float * restrict f0_bg,
+  const float * restrict f0_sp,
   uint32_t base_w, uint32_t out_stride,
   const float blk[4], const float MS[3][3], const uint8_t * restrict srgb_lut,
   uint8_t * restrict dy, uint8_t * restrict db, uint8_t * restrict dr_out,
@@ -1893,7 +1926,9 @@ static __attribute__((noinline)) void ps_synth_group_row(
  const ps_f4 vhalf = (ps_f4)(0.5f);
  const ps_f4 v140 = (ps_f4)(140.0f), v220 = (ps_f4)(220.0f), v260 = (ps_f4)(260.0f);
  const ps_f4 vt18 = (ps_f4)(0.18f), vt16 = (ps_f4)(0.16f), vt38 = (ps_f4)(0.38f);
+ const ps_f4 vsp_k = (ps_f4)(1.65f);
  const ps_f4 vhi = (ps_f4)(8192.5f);
+ float prev_psG = -1.0f;
 
  for (uint32_t dx = 0; dx < base_w; dx += 4u) {
   ps_f4 ps_R  = (ps_f4){ (float)p0[dx], (float)p1[dx+1u], (float)p0[dx+2u], (float)p1[dx+3u] } - vb0;
@@ -1909,25 +1944,46 @@ static __attribute__((noinline)) void ps_synth_group_row(
   ps_f4 fg  = (ps_f4){ f0_g[dx],  f0_g[dx+1u],  f0_g[dx+2u],  f0_g[dx+3u] };
   ps_f4 frg = (ps_f4){ f0_rg[dx], f0_rg[dx+1u], f0_rg[dx+2u], f0_rg[dx+3u] };
   ps_f4 fbg = (ps_f4){ f0_bg[dx], f0_bg[dx+1u], f0_bg[dx+2u], f0_bg[dx+3u] };
+  ps_f4 fsp = (ps_f4){ f0_sp[dx], f0_sp[dx+1u], f0_sp[dx+2u], f0_sp[dx+3u] };
 
   ps_f4 gd = ps_Gr - ps_Gb; gd = gd < vz ? -gd : gd;
+  ps_f4 g_den = ps_G + v140;
+  /* Compute static true-Green horizontal gradient ONLY from motion-free sites (gd <= 0.18*g_den) */
+  ps_f4 g_cln = (gd > vt18 * g_den) ? fg : ps_G;
+  float g0_s = g_cln[0], g1_s = g_cln[1], g2_s = g_cln[2], g3_s = g_cln[3];
+  float d0 = (prev_psG >= 0.0f) ? (g0_s > prev_psG ? g0_s - prev_psG : prev_psG - g0_s) : 0.0f;
+  float d1 = g1_s > g0_s ? g1_s - g0_s : g0_s - g1_s;
+  float d2 = g2_s > g1_s ? g2_s - g1_s : g1_s - g2_s;
+  float d3 = g3_s > g2_s ? g3_s - g2_s : g2_s - g3_s;
+  prev_psG = g3_s;
+  ps_f4 ps_gg = (ps_f4){ d0 > d1 ? d0 : d1, d1 > d2 ? d1 : d2, d2 > d3 ? d2 : d3, d2 > d3 ? d2 : d3 };
+  fsp = fsp > ps_gg ? fsp : ps_gg;
+
   ps_f4 cd_r = (ps_R - ps_G) - frg; cd_r = cd_r < vz ? -cd_r : cd_r;
   ps_f4 cd_b = (ps_B - ps_G) - fbg; cd_b = cd_b < vz ? -cd_b : cd_b;
   ps_f4 cd_m = cd_r > cd_b ? cd_r : cd_b;
   ps_f4 dg0 = ps_G - fg; dg0 = dg0 < vz ? -dg0 : dg0;
 
-  ps_f4 g_den = ps_G + v140;
+  /* Same-site Green diff (gd) is 100% immune to static Nyquist aliasing;
+   * Frame-0 bilinear diff (cd_m/dg0) allows local 3x3 Green spread so static fine detail keeps true RGB! */
   ps_f4 sum_g = ps_G + fg;
-  ps_i4 m_any = (gd > vt18 * g_den) | (cd_m > vt16 * (sum_g + v220)) | (dg0 > vt38 * (sum_g + v260));
+  ps_f4 sp_allow = fsp * vsp_k;
+  ps_f4 cd_eff = cd_m - sp_allow;
+  ps_f4 dg_eff = dg0 - sp_allow;
+  ps_i4 m_any = (gd > vt18 * g_den) | (cd_eff > vt16 * (sum_g + v220)) | (dg_eff > vt38 * (sum_g + v260));
   if (__builtin_expect((m_any[0] | m_any[1] | m_any[2] | m_any[3]) != 0, 0)) {
    for (int j = 0; j < 4; j++) {
     if (!m_any[j]) continue;
     float sg = sum_g[j];
     float mot = smoothstepf(0.18f, 0.38f, gd[j] / g_den[j]);
-    float mot_c = smoothstepf(0.16f, 0.34f, cd_m[j] / (sg + 220.0f));
-    if (mot_c > mot) mot = mot_c;
-    float mot_l = smoothstepf(0.38f, 0.65f, dg0[j] / (sg + 260.0f));
-    if (mot_l > mot) mot = mot_l;
+    if (cd_eff[j] > 0.0f) {
+     float mot_c = smoothstepf(0.16f, 0.34f, cd_eff[j] / (sg + 220.0f));
+     if (mot_c > mot) mot = mot_c;
+    }
+    if (dg_eff[j] > 0.0f) {
+     float mot_l = smoothstepf(0.38f, 0.65f, dg_eff[j] / (sg + 260.0f));
+     if (mot_l > mot) mot = mot_l;
+    }
     if (mot > 0.25f) mpx++;
     if (mot > 0.01f) {
      float fg_j = fg[j];
@@ -1973,6 +2029,7 @@ static __attribute__((noinline)) void ps_synth_group_row(
   dy += out_stride * 4u; db += out_stride * 4u; dr_out += out_stride * 4u;
  }
 #else
+ float prev_psG = -1.0f;
  #define PS_DO_PX(vR, vGr, vGb, vB, idx) do { \
   float ps_R  = (float)(vR)  - b0; if (ps_R  < 0.0f) ps_R  = 0.0f; \
   float ps_Gr = (float)(vGr) - b1; if (ps_Gr < 0.0f) ps_Gr = 0.0f; \
@@ -1980,21 +2037,25 @@ static __attribute__((noinline)) void ps_synth_group_row(
   float ps_B  = (float)(vB)  - b3; if (ps_B  < 0.0f) ps_B  = 0.0f; \
   float ps_G = 0.5f * (ps_Gr + ps_Gb); \
   float gd = ps_Gr - ps_Gb; if (gd < 0.0f) gd = -gd; \
+  float g_den = ps_G + 140.0f; \
   float fg = f0_g[idx], frg = f0_rg[idx], fbg = f0_bg[idx]; \
+  float g_cln = (gd > 0.18f * g_den) ? fg : ps_G; \
+  float ps_gg = (prev_psG >= 0.0f) ? (g_cln > prev_psG ? g_cln - prev_psG : prev_psG - g_cln) : 0.0f; \
+  prev_psG = g_cln; \
+  float sp_m = f0_sp[idx] > ps_gg ? f0_sp[idx] : ps_gg; \
+  float sp_allow = 1.65f * sp_m; \
   float cd_r = (ps_R - ps_G) - frg; if (cd_r < 0.0f) cd_r = -cd_r; \
   float cd_b = (ps_B - ps_G) - fbg; if (cd_b < 0.0f) cd_b = -cd_b; \
   float cd_m = cd_r > cd_b ? cd_r : cd_b; \
   float dg0 = ps_G - fg; if (dg0 < 0.0f) dg0 = -dg0; \
-  float g_den = ps_G + 140.0f; \
+  float cd_eff = cd_m - sp_allow, dg_eff = dg0 - sp_allow; \
   float sum_g = ps_G + fg; \
   if (__builtin_expect(gd > 0.18f * g_den || \
-                       cd_m > 0.16f * (sum_g + 220.0f) || \
-                       dg0 > 0.38f * (sum_g + 260.0f), 0)) { \
+                       cd_eff > 0.16f * (sum_g + 220.0f) || \
+                       dg_eff > 0.38f * (sum_g + 260.0f), 0)) { \
    float mot = smoothstepf(0.18f, 0.38f, gd / g_den); \
-   float mot_c = smoothstepf(0.16f, 0.34f, cd_m / (sum_g + 220.0f)); \
-   if (mot_c > mot) mot = mot_c; \
-   float mot_l = smoothstepf(0.38f, 0.65f, dg0 / (sum_g + 260.0f)); \
-   if (mot_l > mot) mot = mot_l; \
+   if (cd_eff > 0.0f) { float mot_c = smoothstepf(0.16f, 0.34f, cd_eff / (sum_g + 220.0f)); if (mot_c > mot) mot = mot_c; } \
+   if (dg_eff > 0.0f) { float mot_l = smoothstepf(0.38f, 0.65f, dg_eff / (sum_g + 260.0f)); if (mot_l > mot) mot = mot_l; } \
    if (mot > 0.25f) mpx++; \
    if (mot > 0.01f) { \
     ps_R += mot * ((frg + fg) - ps_R); \
@@ -2024,27 +2085,71 @@ static __attribute__((noinline)) void ps_synth_group_row(
  *motion_px += mpx;
 }
 
+/* Edge-directed 4-neighbor gradient fill for missing checkerboard sites in 8-shot Quincunx / 12-shot 3-group */
+static __attribute__((noinline)) void ps_fill_missing_subrow(
+  uint8_t * restrict cy, uint8_t * restrict cb, uint8_t * restrict cr,
+  const uint8_t * restrict ty, const uint8_t * restrict tb, const uint8_t * restrict tr,
+  const uint8_t * restrict by, const uint8_t * restrict bb, const uint8_t * restrict br,
+  uint32_t full_w, uint32_t miss_parity) {
+ for (uint32_t x = miss_parity; x < full_w; x += 2u) {
+  uint32_t xl = (x > 0u) ? (x - 1u) : 1u;
+  uint32_t xr = (x + 1u < full_w) ? (x + 1u) : (x - 1u);
+  int lY = cy[xl], rY = cy[xr], tY = ty[x], bY = by[x];
+  int dh = lY - rY; if (dh < 0) dh = -dh;
+  int dv = tY - bY; if (dv < 0) dv = -dv;
+  if (dh + 4 < dv) {
+   cy[x] = (uint8_t)((lY + rY + 1) >> 1);
+   cb[x] = (uint8_t)((cb[xl] + cb[xr] + 1) >> 1);
+   cr[x] = (uint8_t)((cr[xl] + cr[xr] + 1) >> 1);
+  } else if (dv + 4 < dh) {
+   cy[x] = (uint8_t)((tY + bY + 1) >> 1);
+   cb[x] = (uint8_t)((tb[x] + bb[x] + 1) >> 1);
+   cr[x] = (uint8_t)((tr[x] + br[x] + 1) >> 1);
+  } else {
+   cy[x] = (uint8_t)((lY + rY + tY + bY + 2) >> 2);
+   cb[x] = (uint8_t)((cb[xl] + cb[xr] + tb[x] + bb[x] + 2) >> 2);
+   cr[x] = (uint8_t)((cr[xl] + cr[xr] + tr[x] + br[x] + 2) >> 2);
+  }
+ }
+}
+
+/* Fast integer Q8 bilinear streaming resampler from 2x virtual grid to exact 120MP/180MP row */
+static __attribute__((noinline)) void ps_resample_plane(
+  const uint8_t * restrict s0, const uint8_t * restrict s1,
+  uint8_t * restrict dst, uint32_t out_w,
+  const uint16_t * restrict rx_idx, const uint8_t * restrict rx_w, uint32_t wy) {
+ uint32_t wy0 = 256u - wy, wy1 = wy;
+ for (uint32_t ox = 0; ox < out_w; ox++) {
+  uint32_t x0 = rx_idx[ox], wx1 = rx_w[ox], wx0 = 256u - wx1;
+  uint32_t v0 = (uint32_t)s0[x0] * wx0 + (uint32_t)s0[x0 + 1u] * wx1;
+  uint32_t v1 = (uint32_t)s1[x0] * wx0 + (uint32_t)s1[x0 + 1u] * wx1;
+  dst[ox] = (uint8_t)((v0 * wy0 + v1 * wy1 + 32768u) >> 16);
+ }
+}
+
 int r5_pxshift_process(const r5_uhdr_io *io,
                        const char *const *paths,
                        uint32_t count,
                        const char *out_full_path,
                        const char *out_61_path,
                        r5_pxshift_stats *stats_out) {
- if (!io || !paths || (count != 4u && count != 16u) || (!out_full_path && !out_61_path))
+ if (!io || !paths || (count != 4u && count != 8u && count != 12u && count != 16u) ||
+     (!out_full_path && !out_61_path))
   return R5_UHDR_ERR_FORMAT;
  if (stats_out) u_zero(stats_out, sizeof(*stats_out));
 
- int is16 = (count == 16u);
- uint32_t factor = is16 ? 2u : 1u;
+ int use_grid2 = (count > 4u);
+ int use_resamp = (count == 8u || count == 12u);
+ uint32_t factor = use_grid2 ? 2u : 1u;
 
- /* Open and parse all 4 or 16 ARW files */
+ /* Open and parse all 4, 8, 12, or 16 ARW files */
  ps_arw_src *srcs = (ps_arw_src *)io->alloc(io->ctx, count * sizeof(ps_arw_src));
  if (!srcs) return R5_UHDR_ERR_NOMEM;
  u_zero(srcs, count * sizeof(ps_arw_src));
 
  int rc = R5_UHDR_OK;
  uint32_t err_stage = 0, err_idx = 0;
- int keep_arw_open = (count <= 4u); /* <=5 FDs total on Sony RTOS! 16-shot opens 1 ARW per strip (<=3 FDs) */
+ int keep_arw_open = (count <= 4u); /* <=5 FDs for 4-shot; 8/12/16-shot open 1 ARW per strip (<=3 FDs) */
  uint16_t orient = 1u;
  for (uint32_t k = 0; k < count; k++) {
   srcs[k].cur_ty = -1;
@@ -2103,13 +2208,13 @@ int r5_pxshift_process(const r5_uhdr_io *io,
  }
 
  const arw_info *i0 = &srcs[0].info;
- /* Adaptive ring height for 16-shot: 100 rows (96-row strips, ~30 MiB, 3x fewer Fsys_Open!)
+ /* Adaptive ring height for 8/12/16-shot: 100 rows (96-row strips, 3x fewer Fsys_Open!)
   * with automatic graceful fallback to 68 -> 36 rows if heap is tight. */
- uint32_t ring_h = is16 ? 100u : 36u;
+ uint32_t ring_h = use_grid2 ? 100u : 36u;
  if (rc == R5_UHDR_OK) {
   static const uint32_t ring_try[3] = { 100u, 68u, 36u };
   int ok_ring = 0;
-  for (int ti = is16 ? 0 : 2; ti < 3; ti++) {
+  for (int ti = use_grid2 ? 0 : 2; ti < 3; ti++) {
    ring_h = ring_try[ti];
    ok_ring = 1;
    for (uint32_t k = 0; k < count; k++) {
@@ -2134,22 +2239,41 @@ int r5_pxshift_process(const r5_uhdr_io *io,
  while (eff_x + base_w + 2u > i0->raw_w && base_w >= 32u) base_w -= 16u;
  while (eff_y + base_h + 2u > i0->raw_h && base_h >= 32u) base_h -= 16u;
 
- uint32_t full_w = base_w * factor;
- uint32_t full_h = base_h * factor;
- if (rc == R5_UHDR_OK && (base_w < 32u || base_h < 32u || full_w > 65520u || full_h > 65520u)) {
+ uint32_t grid_w = base_w * factor;
+ uint32_t grid_h = base_h * factor;
+ uint32_t out_w = grid_w, out_h = grid_h;
+ if (count == 8u) {
+  out_w = ((uint32_t)((float)base_w * 1.41421356f + 8.0f)) & ~15u;
+  out_h = ((uint32_t)((float)base_h * 1.41421356f + 8.0f)) & ~15u;
+  if (out_w < 32u) out_w = 32u; if (out_h < 32u) out_h = 32u;
+ } else if (count == 12u) {
+  out_w = ((uint32_t)((float)base_w * 1.73205081f + 8.0f)) & ~15u;
+  out_h = ((uint32_t)((float)base_h * 1.73205081f + 8.0f)) & ~15u;
+  if (out_w < 32u) out_w = 32u; if (out_h < 32u) out_h = 32u;
+ }
+ if (rc == R5_UHDR_OK && (base_w < 32u || base_h < 32u || grid_w > 65520u || grid_h > 65520u)) {
   rc = R5_UHDR_ERR_FORMAT;
  }
 
- /* Build exact Sony ILCE-7RM5 make_arq lookup:
-  * group g in [0..3] (0 for 4-shot): rowstart=(g>>1)&1, colstart=g&1
-  * sub s in [0..3]: (r_off<<1)|c_off -> shot index sn in [0..count-1] */
+ /* Build exact Sony ILCE-7RM5 make_arq lookup for 4, 8 (g0+g3), 12 (g0+g1+g3), or 16 (g0..g3) */
  uint8_t grp_shot[4][4];
+ uint8_t active_grps[4];
+ uint32_t ng_active = 1u;
  u_zero(grp_shot, sizeof(grp_shot));
  static const uint8_t roff_tbl[4] = { 1u, 0u, 0u, 1u };
  static const uint8_t coff_tbl[4] = { 1u, 1u, 0u, 0u };
+ static const uint8_t grp_map_8[2]  = { 0u, 3u };
+ static const uint8_t grp_map_12[3] = { 0u, 1u, 3u };
+ if (count == 4u)       { active_grps[0] = 0u; ng_active = 1u; }
+ else if (count == 8u)  { active_grps[0] = 0u; active_grps[1] = 3u; ng_active = 2u; }
+ else if (count == 12u) { active_grps[0] = 0u; active_grps[1] = 1u; active_grps[2] = 3u; ng_active = 3u; }
+ else                   { active_grps[0] = 0u; active_grps[1] = 1u; active_grps[2] = 2u; active_grps[3] = 3u; ng_active = 4u; }
  for (uint32_t sn = 0; sn < count; sn++) {
   uint32_t ii = (sn & 3u) ^ 1u;
-  uint32_t gg = is16 ? ((sn >> 2) ^ 1u) : 0u;
+  uint32_t gg = (count == 16u) ? ((sn >> 2) ^ 1u)
+              : (count == 12u) ? grp_map_12[sn >> 2]
+              : (count == 8u)  ? grp_map_8[sn >> 2]
+              : 0u;
   uint32_t rc_code = (roff_tbl[ii] << 1) | coff_tbl[ii];
   grp_shot[gg][rc_code] = (uint8_t)sn;
  }
@@ -2159,10 +2283,12 @@ int r5_pxshift_process(const r5_uhdr_io *io,
  float *f0_buf = 0;
  uint8_t *my_f = 0, *mb_f = 0, *mr_f = 0, *jbuf_f = 0;
  uint8_t *my_p = 0, *mb_p = 0, *mr_p = 0, *jbuf_p = 0;
+ uint8_t *sr_y = 0, *sr_b = 0, *sr_r = 0, *rx_w = 0;
+ uint16_t *rx_idx = 0;
  uint64_t ff_h = 0, fp_h = 0;
  int ff_open = 0, fp_open = 0;
  int want_full = (out_full_path != 0);
- int want_prev = (out_61_path != 0 && is16);
+ int want_prev = (out_61_path != 0 && use_grid2);
 
  if (rc != R5_UHDR_OK) goto cleanup;
  rc = R5_UHDR_ERR_NOMEM;
@@ -2173,10 +2299,17 @@ int r5_pxshift_process(const r5_uhdr_io *io,
   raw_row_buf = (uint8_t *)io->alloc(io->ctx, (size_t)PS_READ_BATCH * i0->raw_w);
  }
  srgb_lut = (uint8_t *)io->alloc(io->ctx, 8193u);
- f0_buf = (float *)io->alloc(io->ctx, (size_t)base_w * 3u * sizeof(float));
- my_f = (uint8_t *)io->alloc(io->ctx, (size_t)full_w * 16u);
- mb_f = (uint8_t *)io->alloc(io->ctx, (size_t)full_w * 16u);
- mr_f = (uint8_t *)io->alloc(io->ctx, (size_t)full_w * 16u);
+ f0_buf = (float *)io->alloc(io->ctx, (size_t)base_w * 4u * sizeof(float));
+ my_f = (uint8_t *)io->alloc(io->ctx, (size_t)out_w * 16u);
+ mb_f = (uint8_t *)io->alloc(io->ctx, (size_t)out_w * 16u);
+ mr_f = (uint8_t *)io->alloc(io->ctx, (size_t)out_w * 16u);
+ if (use_resamp) {
+  sr_y = (uint8_t *)io->alloc(io->ctx, (size_t)grid_w * 4u);
+  sr_b = (uint8_t *)io->alloc(io->ctx, (size_t)grid_w * 4u);
+  sr_r = (uint8_t *)io->alloc(io->ctx, (size_t)grid_w * 4u);
+  rx_idx = (uint16_t *)io->alloc(io->ctx, (size_t)out_w * sizeof(uint16_t));
+  rx_w   = (uint8_t *)io->alloc(io->ctx, (size_t)out_w);
+ }
  if (want_full) jbuf_f = (uint8_t *)io->alloc(io->ctx, 65536u);
  if (want_prev) {
   my_p = (uint8_t *)io->alloc(io->ctx, (size_t)base_w * 16u);
@@ -2187,8 +2320,19 @@ int r5_pxshift_process(const r5_uhdr_io *io,
  if ((i0->compression == 7u && (!ht || !cbuf)) ||
      (i0->compression == 32767u && !raw_row_buf) ||
      !srgb_lut || !f0_buf || !my_f || !mb_f || !mr_f ||
+     (use_resamp && (!sr_y || !sr_b || !sr_r || !rx_idx || !rx_w)) ||
      (want_full && !jbuf_f) || (want_prev && (!my_p || !mb_p || !mr_p || !jbuf_p))) goto cleanup;
- float *f0_g_arr = f0_buf, *f0_rg_arr = f0_buf + base_w, *f0_bg_arr = f0_buf + (size_t)base_w * 2u;
+ float *f0_g_arr = f0_buf, *f0_rg_arr = f0_buf + base_w, *f0_bg_arr = f0_buf + (size_t)base_w * 2u, *f0_sp_arr = f0_buf + (size_t)base_w * 3u;
+
+ if (use_resamp) {
+  for (uint32_t ox = 0; ox < out_w; ox++) {
+   uint64_t num = (uint64_t)ox * (uint64_t)(grid_w - 1u) * 256u;
+   uint32_t sx_q8 = (uint32_t)(num / (out_w - 1u));
+   uint32_t x0 = sx_q8 >> 8;
+   if (x0 + 1u >= grid_w) { rx_idx[ox] = (uint16_t)(grid_w - 2u); rx_w[ox] = 255u; }
+   else { rx_idx[ox] = (uint16_t)x0; rx_w[ox] = (uint8_t)(sx_q8 & 255u); }
+  }
+ }
 
  /* Pre-bake filmic highlight knee (>0.78) + sRGB gamma + subtle Sony S-curve over [0.0 .. 2.0] */
  for (int i = 0; i <= 8192; i++) {
@@ -2242,18 +2386,26 @@ int r5_pxshift_process(const r5_uhdr_io *io,
  uint32_t flush_f = 0, flush_p = 0;
  int pdc_f[3] = {0, 0, 0}, pdc_p[3] = {0, 0, 0};
 
+ const char *desc_full = (count == 4u)  ? "61MP 4-Shot True-RGB Color Supersample"
+                       : (count == 8u)  ? "120MP 8-Shot Quincunx Super-Res"
+                       : (count == 12u) ? "180MP 12-Shot 3-Group Super-Res"
+                                        : "240.8MP 16-Shot Full Pixel Shift";
+ const char *desc_prev = (count == 8u)  ? "61MP 8-Shot Color Supersample"
+                       : (count == 12u) ? "61MP 12-Shot Color Supersample"
+                                        : "61MP 16-Shot Dual Color+Spatial Supersample";
+
  if (want_full) {
   if (io->open_wo(io->ctx, out_full_path, &ff_h)) { rc = R5_UHDR_ERR_IO; err_stage = 3u; err_idx = 0u; goto cleanup; }
   ff_open = 1;
   enc_f.io = io; enc_f.handle = ff_h; enc_f.buf = jbuf_f; enc_f.cap = 65536u;
-  ps_write_jpeg_headers(&enc_f, full_w, full_h, orient);
+  ps_write_jpeg_headers(&enc_f, out_w, out_h, orient, desc_full);
   flush_f += enc_f.pos; sj_flush(&enc_f);
  }
  if (want_prev) {
   if (io->open_wo(io->ctx, out_61_path, &fp_h)) { rc = R5_UHDR_ERR_IO; err_stage = 3u; err_idx = 1u; goto cleanup; }
   fp_open = 1;
   enc_p.io = io; enc_p.handle = fp_h; enc_p.buf = jbuf_p; enc_p.cap = 65536u;
-  ps_write_jpeg_headers(&enc_p, base_w, base_h, orient);
+  ps_write_jpeg_headers(&enc_p, base_w, base_h, orient, desc_prev);
   flush_p += enc_p.pos; sj_flush(&enc_p);
  }
 
@@ -2281,8 +2433,36 @@ int r5_pxshift_process(const r5_uhdr_io *io,
 
  /* Stream `raw_step` (= ring_h - 4) raw rows per strip: nb+3 < ring_h NEVER wraps ring! */
  uint32_t raw_step = ring_h - 4u;
- uint32_t full_fill = 0, prev_fill = 0;
+ uint32_t full_fill = 0, prev_fill = 0, next_oy = 0;
  uint64_t total_px = 0, motion_px = 0;
+
+ #define PS_FEED_2X_ROW(r2_idx) do { \
+  while (next_oy < out_h) { \
+   uint64_t _num = (uint64_t)next_oy * (uint64_t)(grid_h - 1u) * 256u; \
+   uint32_t _sy = (uint32_t)(_num / (out_h - 1u)); \
+   uint32_t _y0 = _sy >> 8, _wy = _sy & 255u; \
+   uint32_t _y1 = (_wy && _y0 + 1u < grid_h) ? (_y0 + 1u) : _y0; \
+   if (_y1 > (r2_idx)) break; \
+   if (want_full) { \
+    ps_resample_plane(sr_y + (size_t)(_y0 & 3u) * grid_w, sr_y + (size_t)(_y1 & 3u) * grid_w, \
+                      my_f + (size_t)full_fill * out_w, out_w, rx_idx, rx_w, _wy); \
+    ps_resample_plane(sr_b + (size_t)(_y0 & 3u) * grid_w, sr_b + (size_t)(_y1 & 3u) * grid_w, \
+                      mb_f + (size_t)full_fill * out_w, out_w, rx_idx, rx_w, _wy); \
+    ps_resample_plane(sr_r + (size_t)(_y0 & 3u) * grid_w, sr_r + (size_t)(_y1 & 3u) * grid_w, \
+                      mr_f + (size_t)full_fill * out_w, out_w, rx_idx, rx_w, _wy); \
+   } \
+   full_fill++; next_oy++; \
+   if (full_fill == 16u) { \
+    if (want_full) { \
+     ps_emit_mcu_band(&enc_f, &flush_f, my_f, mb_f, mr_f, out_w, \
+                      inv_qy, inv_qc, pdc_f, \
+                      y_dc_c, y_dc_l, y_ac_c, y_ac_l, c_dc_c, c_dc_l, c_ac_c, c_ac_l); \
+     if (enc_f.err) { rc = R5_UHDR_ERR_IO; err_stage = 5u; err_idx = by; goto cleanup; } \
+    } \
+    full_fill = 0u; \
+   } \
+  } \
+ } while (0)
 
  for (uint32_t by = 0; by < base_h; by += raw_step) {
   if (!u_alive(io)) { rc = R5_UHDR_CANCELED; goto cleanup; }
@@ -2298,48 +2478,69 @@ int r5_pxshift_process(const r5_uhdr_io *io,
   /* Synthesize `nb` raw rows into 16-row MCU bands, emitting full + preview as each band fills */
   for (uint32_t dr = 0; dr < nb; dr++) {
    if ((dr & 7u) == 0u && !u_alive(io)) { rc = R5_UHDR_CANCELED; goto cleanup; }
-   uint32_t r_raw = eff_y + by + dr;
+   uint32_t g_dr = by + dr;
+   uint32_t r_raw = eff_y + g_dr;
    uint32_t pr = r_raw & 1u;
    /* Pass 1: Demosaic Frame-0 bilinear once for this raw row (L2-resident, zero spills) */
    const uint16_t *q0m = srcs[0].ring + (size_t)((r_raw - 1u) % ring_h) * i0->raw_w + (eff_x - 2u);
    const uint16_t *q00 = srcs[0].ring + (size_t)(r_raw % ring_h) * i0->raw_w + (eff_x - 2u);
    const uint16_t *q0p = srcs[0].ring + (size_t)((r_raw + 1u) % ring_h) * i0->raw_w + (eff_x - 2u);
-   ps_demosaic_f0_row(q0m, q00, q0p, base_w, pr, blk0, blk1, blk3, f0_g_arr, f0_rg_arr, f0_bg_arr);
+   ps_demosaic_f0_row(q0m, q00, q0p, base_w, pr, blk0, blk1, blk3, f0_g_arr, f0_rg_arr, f0_bg_arr, f0_sp_arr);
 
-   /* Pass 2: Synthesize each Pixel-Shift group row independently (only 4 raw streams/pass -> zero spills!) */
-   uint32_t ng = is16 ? 4u : 1u;
+   /* Pass 2: Synthesize each active Pixel-Shift group row independently (zero spills, 4-wide NEON!) */
    uint32_t rc_0 = (pr << 1), rc_1 = (pr << 1) | 1u;
    uint32_t rc_2 = ((pr ^ 1u) << 1), rc_3 = ((pr ^ 1u) << 1) | 1u;
    uint32_t r_same = (r_raw - pr) % ring_h;
    uint32_t r_flip = (r_raw - (pr ^ 1u)) % ring_h;
-   uint8_t *dy_base = my_f + (size_t)full_fill * full_w;
-   uint8_t *db_base = mb_f + (size_t)full_fill * full_w;
-   uint8_t *dr_base = mr_f + (size_t)full_fill * full_w;
-   for (uint32_t g = 0; g < ng; g++) {
-    uint32_t rs = is16 ? (g >> 1) : 0u;
-    uint32_t cs = is16 ? (g & 1u) : 0u;
-    size_t row_off = (size_t)rs * full_w + cs;
+
+   uint32_t s_ev = (g_dr * 2u) & 3u, s_od = (g_dr * 2u + 1u) & 3u;
+   uint8_t *dy_ev = use_resamp ? (sr_y + (size_t)s_ev * grid_w) : (my_f + (size_t)full_fill * out_w);
+   uint8_t *db_ev = use_resamp ? (sr_b + (size_t)s_ev * grid_w) : (mb_f + (size_t)full_fill * out_w);
+   uint8_t *dr_ev = use_resamp ? (sr_r + (size_t)s_ev * grid_w) : (mr_f + (size_t)full_fill * out_w);
+   uint8_t *dy_od = use_resamp ? (sr_y + (size_t)s_od * grid_w) : (dy_ev + out_w);
+   uint8_t *db_od = use_resamp ? (sr_b + (size_t)s_od * grid_w) : (db_ev + out_w);
+   uint8_t *dr_od = use_resamp ? (sr_r + (size_t)s_od * grid_w) : (dr_ev + out_w);
+
+   for (uint32_t gi = 0; gi < ng_active; gi++) {
+    uint32_t g = active_grps[gi];
+    uint32_t rs = use_grid2 ? (g >> 1) : 0u;
+    uint32_t cs = use_grid2 ? (g & 1u) : 0u;
+    uint8_t *ty = (rs ? dy_od : dy_ev) + cs;
+    uint8_t *tb = (rs ? db_od : db_ev) + cs;
+    uint8_t *tr = (rs ? dr_od : dr_ev) + cs;
     const uint16_t *p0 = srcs[grp_shot[g][rc_0]].ring + (size_t)r_same * i0->raw_w + eff_x;
     const uint16_t *p1 = srcs[grp_shot[g][rc_1]].ring + (size_t)r_same * i0->raw_w + (eff_x - 1u);
     const uint16_t *p2 = srcs[grp_shot[g][rc_2]].ring + (size_t)r_flip * i0->raw_w + eff_x;
     const uint16_t *p3 = srcs[grp_shot[g][rc_3]].ring + (size_t)r_flip * i0->raw_w + (eff_x - 1u);
-    ps_synth_group_row(p0, p1, p2, p3, f0_g_arr, f0_rg_arr, f0_bg_arr,
+    ps_synth_group_row(p0, p1, p2, p3, f0_g_arr, f0_rg_arr, f0_bg_arr, f0_sp_arr,
                        base_w, factor, blk, MS, srgb_lut,
-                       dy_base + row_off, db_base + row_off, dr_base + row_off, &motion_px);
+                       ty, tb, tr, &motion_px);
    }
-   total_px += (uint64_t)base_w * factor * factor;
-   /* Simultaneous 2x2 supersampled 61MP preview (for 16-shot) from the 2 freshly synthesized rows */
+   total_px += (uint64_t)base_w * ng_active;
+
+   /* Simultaneous 61MP supersampled preview (for 8/12/16-shot) from optically sampled groups */
    if (want_prev) {
-    const uint8_t *y0 = my_f + (size_t)full_fill * full_w, *y1 = y0 + full_w;
-    const uint8_t *b0 = mb_f + (size_t)full_fill * full_w, *b1 = b0 + full_w;
-    const uint8_t *r0 = mr_f + (size_t)full_fill * full_w, *r1 = r0 + full_w;
     uint8_t *py = my_p + (size_t)prev_fill * base_w;
     uint8_t *pb = mb_p + (size_t)prev_fill * base_w;
-    uint8_t *pr = mr_p + (size_t)prev_fill * base_w;
-    for (uint32_t x = 0; x < base_w; x++) {
-     py[x] = (uint8_t)((y0[x*2u] + y0[x*2u+1u] + y1[x*2u] + y1[x*2u+1u] + 2u) >> 2);
-     pb[x] = (uint8_t)((b0[x*2u] + b0[x*2u+1u] + b1[x*2u] + b1[x*2u+1u] + 2u) >> 2);
-     pr[x] = (uint8_t)((r0[x*2u] + r0[x*2u+1u] + r1[x*2u] + r1[x*2u+1u] + 2u) >> 2);
+    uint8_t *pr_o = mr_p + (size_t)prev_fill * base_w;
+    if (count == 8u) {
+     for (uint32_t x = 0; x < base_w; x++) {
+      py[x]   = (uint8_t)((dy_ev[x*2u] + dy_od[x*2u+1u] + 1u) >> 1);
+      pb[x]   = (uint8_t)((db_ev[x*2u] + db_od[x*2u+1u] + 1u) >> 1);
+      pr_o[x] = (uint8_t)((dr_ev[x*2u] + dr_od[x*2u+1u] + 1u) >> 1);
+     }
+    } else if (count == 12u) {
+     for (uint32_t x = 0; x < base_w; x++) {
+      py[x]   = (uint8_t)(((uint32_t)(dy_ev[x*2u] + dy_ev[x*2u+1u] + dy_od[x*2u+1u]) * 21846u + 32768u) >> 16);
+      pb[x]   = (uint8_t)(((uint32_t)(db_ev[x*2u] + db_ev[x*2u+1u] + db_od[x*2u+1u]) * 21846u + 32768u) >> 16);
+      pr_o[x] = (uint8_t)(((uint32_t)(dr_ev[x*2u] + dr_ev[x*2u+1u] + dr_od[x*2u+1u]) * 21846u + 32768u) >> 16);
+     }
+    } else {
+     for (uint32_t x = 0; x < base_w; x++) {
+      py[x]   = (uint8_t)((dy_ev[x*2u] + dy_ev[x*2u+1u] + dy_od[x*2u] + dy_od[x*2u+1u] + 2u) >> 2);
+      pb[x]   = (uint8_t)((db_ev[x*2u] + db_ev[x*2u+1u] + db_od[x*2u] + db_od[x*2u+1u] + 2u) >> 2);
+      pr_o[x] = (uint8_t)((dr_ev[x*2u] + dr_ev[x*2u+1u] + dr_od[x*2u] + dr_od[x*2u+1u] + 2u) >> 2);
+     }
     }
     prev_fill++;
     if (prev_fill == 16u) {
@@ -2351,19 +2552,51 @@ int r5_pxshift_process(const r5_uhdr_io *io,
     }
    }
 
-   full_fill += factor;
-   /* Emit 16-row MCU band to full 240MP / 61MP JPEG once full_fill reaches 16 */
-   if (full_fill >= 16u) {
-    if (want_full) {
-     ps_emit_mcu_band(&enc_f, &flush_f, my_f, mb_f, mr_f, full_w,
-                      inv_qy, inv_qc, pdc_f,
-                      y_dc_c, y_dc_l, y_ac_c, y_ac_l, c_dc_c, c_dc_l, c_ac_c, c_ac_l);
-     if (enc_f.err) { rc = R5_UHDR_ERR_IO; err_stage = 5u; err_idx = by; goto cleanup; }
+   if (use_resamp) {
+    if (g_dr == 0u) {
+     if (count == 8u) {
+      ps_fill_missing_subrow(dy_ev, db_ev, dr_ev, dy_od, db_od, dr_od, dy_od, db_od, dr_od, grid_w, 1u);
+     }
+     PS_FEED_2X_ROW(0u);
+    } else {
+     uint32_t s_pev = (g_dr * 2u - 2u) & 3u, s_pod = (g_dr * 2u - 1u) & 3u;
+     uint8_t *py_ev = sr_y + (size_t)s_pev * grid_w, *pb_ev = sr_b + (size_t)s_pev * grid_w, *pr_ev = sr_r + (size_t)s_pev * grid_w;
+     uint8_t *py_od = sr_y + (size_t)s_pod * grid_w, *pb_od = sr_b + (size_t)s_pod * grid_w, *pr_od = sr_r + (size_t)s_pod * grid_w;
+     /* Finish previous odd row (missing even cols: g2) using top=prev_even, bot=cur_even */
+     ps_fill_missing_subrow(py_od, pb_od, pr_od, py_ev, pb_ev, pr_ev, dy_ev, db_ev, dr_ev, grid_w, 0u);
+     PS_FEED_2X_ROW(g_dr * 2u - 1u);
+     /* Finish current even row (for 8-shot only: missing odd cols g1) using top=prev_odd, bot=cur_odd */
+     if (count == 8u) {
+      ps_fill_missing_subrow(dy_ev, db_ev, dr_ev, py_od, pb_od, pr_od, dy_od, db_od, dr_od, grid_w, 1u);
+     }
+     PS_FEED_2X_ROW(g_dr * 2u);
     }
-    full_fill = 0u;
+   } else {
+    full_fill += factor;
+    /* Emit 16-row MCU band to full 240MP / 61MP JPEG once full_fill reaches 16 */
+    if (full_fill >= 16u) {
+     if (want_full) {
+      ps_emit_mcu_band(&enc_f, &flush_f, my_f, mb_f, mr_f, out_w,
+                       inv_qy, inv_qc, pdc_f,
+                       y_dc_c, y_dc_l, y_ac_c, y_ac_l, c_dc_c, c_dc_l, c_ac_c, c_ac_l);
+      if (enc_f.err) { rc = R5_UHDR_ERR_IO; err_stage = 5u; err_idx = by; goto cleanup; }
+     }
+     full_fill = 0u;
+    }
    }
   }
  }
+
+ /* Drain final odd row (grid_h - 1) for 8-shot / 12-shot streaming resampler */
+ if (use_resamp) {
+  uint32_t by = base_h;
+  uint32_t s_ev = (grid_h - 2u) & 3u, s_od = (grid_h - 1u) & 3u;
+  uint8_t *dy_ev = sr_y + (size_t)s_ev * grid_w, *db_ev = sr_b + (size_t)s_ev * grid_w, *dr_ev = sr_r + (size_t)s_ev * grid_w;
+  uint8_t *dy_od = sr_y + (size_t)s_od * grid_w, *db_od = sr_b + (size_t)s_od * grid_w, *dr_od = sr_r + (size_t)s_od * grid_w;
+  ps_fill_missing_subrow(dy_od, db_od, dr_od, dy_ev, db_ev, dr_ev, dy_ev, db_ev, dr_ev, grid_w, 0u);
+  PS_FEED_2X_ROW(grid_h - 1u);
+ }
+ #undef PS_FEED_2X_ROW
 
  if (want_full) {
   if (enc_f.bcnt > 0) sj_bits(&enc_f, 0x7fu, 8 - enc_f.bcnt);
@@ -2383,8 +2616,8 @@ int r5_pxshift_process(const r5_uhdr_io *io,
  if (stats_out) {
   stats_out->shot_count      = count;
   stats_out->compression     = i0->compression;
-  stats_out->out_w           = want_full ? full_w : base_w;
-  stats_out->out_h           = want_full ? full_h : base_h;
+  stats_out->out_w           = want_full ? out_w : base_w;
+  stats_out->out_h           = want_full ? out_h : base_h;
   stats_out->out_bytes       = flush_f;
   stats_out->preview_bytes   = flush_p;
   stats_out->motion_permille = total_px ? (uint32_t)((motion_px * 1000ULL) / total_px) : 0u;
@@ -2403,6 +2636,11 @@ cleanup:
  if (mb_p) io->free(io->ctx, mb_p);
  if (my_p) io->free(io->ctx, my_p);
  if (jbuf_f) io->free(io->ctx, jbuf_f);
+ if (rx_w) io->free(io->ctx, rx_w);
+ if (rx_idx) io->free(io->ctx, rx_idx);
+ if (sr_r) io->free(io->ctx, sr_r);
+ if (sr_b) io->free(io->ctx, sr_b);
+ if (sr_y) io->free(io->ctx, sr_y);
  if (mr_f) io->free(io->ctx, mr_f);
  if (mb_f) io->free(io->ctx, mb_f);
  if (my_f) io->free(io->ctx, my_f);

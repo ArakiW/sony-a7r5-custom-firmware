@@ -279,17 +279,20 @@ const char *r5_stack_menu_text(unsigned id) {
   return "[已就绪] 对焦包围连拍停手1.6秒极速合成至FSTACK(开启自动关其他合成)";
  }
 
- if (id == R5_PXSHIFT_TITLE_RESOURCE) return "2.4亿高像素合成";
+ if (id == R5_PXSHIFT_TITLE_RESOURCE) return "多帧高像素合成";
  if (id == R5_PXSHIFT_NAME_RESOURCE + 0u) return "关闭";
- if (id == R5_PXSHIFT_NAME_RESOURCE + 1u) return "2.4亿JPG+61MP预览";
- if (id == R5_PXSHIFT_NAME_RESOURCE + 2u) return "仅2.4亿高清JPG";
- if (id == R5_PXSHIFT_NAME_RESOURCE + 3u) return "61MP超采样(相册看)";
+ if (id == R5_PXSHIFT_NAME_RESOURCE + 1u) return "4张·61MP色彩超采(相册看)";
+ if (id == R5_PXSHIFT_NAME_RESOURCE + 2u) return "8张·1.2亿+61MP(相册看)";
+ if (id == R5_PXSHIFT_NAME_RESOURCE + 3u) return "12张·1.8亿+61MP(相册看)";
+ if (id == R5_PXSHIFT_NAME_RESOURCE + 4u) return "16张·2.4亿+61MP(相册看)";
+ if (id == R5_PXSHIFT_NAME_RESOURCE + 5u) return "16张·仅2.4亿高清JPG";
+ if (id == R5_PXSHIFT_NAME_RESOURCE + 6u) return "16张·61MP双超采(相册看)";
  if (id == R5_PXSHIFT_HELP_RESOURCE) {
   if (r5_pxshift_menu_blocked())
    return "[已锁定] 请先开启上方「像素转换多重拍摄」(4张或16张)";
   if (((r5_constraint_state_sig() >> 4) & 0xfu) == 2u)
-   return "[16张已就绪] 拍完自动流式合成2.4亿/61MP成片至PXSHIFT(自动关其他合成)";
-  return "[4张已就绪] 拍完自动流式合成61MP无马赛克成片至PXSHIFT(自动关其他合成)";
+   return "[16张已就绪] 4张61MP色彩超采/8张1.2亿/12张1.8亿/16张2.4亿(RAW+JPG可相册看)";
+  return "[4张已就绪] 4张真全彩61MP色彩超采(零猜色/无摩尔纹,RAW+JPG可相册直看)";
  }
  return 0;
 }
@@ -459,13 +462,31 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
  uint32_t want_mask = (1u << pm.total_shots) - 1u;
  if (g_ps_mask != want_mask) return 1; /* Still collecting remaining frames */
 
- /* All 4 or 16 frames collected! Execute strip-streaming Pixel Shift synthesis! */
+ /* All 4 or 16 frames collected! Select 4/8/12/16-shot synthesis mode and run! */
  char pdir[24]; build_path3_s(pdir, drv, "PXSHIFT", 0, 0);
  (void)r5_native_fsys_mkdir(pdir);
 
+ uint32_t use_shots = 4u;
+ const char *pfx_full = "PXS61_4S_";
+ const char *pfx_61   = "P61_16S_";
+ int want_full = 1, want_61 = 0, do_album = 1;
+ if (pm.total_shots == 4u || mode == 1u) {
+  use_shots = 4u; pfx_full = "PXS61_4S_"; want_full = 1; want_61 = 0; do_album = 1;
+ } else if (mode == 2u) {
+  use_shots = 8u; pfx_full = "PXS120_8S_"; pfx_61 = "P61_8S_"; want_full = 1; want_61 = 1; do_album = 1;
+ } else if (mode == 3u) {
+  use_shots = 12u; pfx_full = "PXS180_12S_"; pfx_61 = "P61_12S_"; want_full = 1; want_61 = 1; do_album = 1;
+ } else if (mode == 4u) {
+  use_shots = 16u; pfx_full = "PXS240_16S_"; pfx_61 = "P61_16S_"; want_full = 1; want_61 = 1; do_album = 1;
+ } else if (mode == 5u) {
+  use_shots = 16u; pfx_full = "PXS240_16S_"; want_full = 1; want_61 = 0; do_album = 0;
+ } else { /* mode == 6u: 16-shot dual color+spatial supersampled 61MP */
+  use_shots = 16u; pfx_61 = "PXS61_16S_"; want_full = 0; want_61 = 1; do_album = 1;
+ }
+
  char fn_full[32], fn_61[32], tmp_full[64], fin_full[64], tmp_61[64], fin_61[64];
- build_prefixed_name(fn_full, (pm.total_shots == 16u) ? "PXS240_" : "PXS61_", g_ps_last_aname, ".JPG");
- build_prefixed_name(fn_61, "P61_", g_ps_last_aname, ".JPG");
+ build_prefixed_name(fn_full, pfx_full, g_ps_last_aname, ".JPG");
+ build_prefixed_name(fn_61,   pfx_61,   g_ps_last_aname, ".JPG");
  build_path3_s(fin_full, drv, "PXSHIFT", fn_full, 0);
  build_path3_s(fin_61,   drv, "PXSHIFT", fn_61, 0);
  build_path3_s(tmp_full, drv, "PXSHIFT", "_PXS.TMP", 0);
@@ -473,27 +494,33 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
  (void)r5_native_fsys_remove(tmp_full);
  (void)r5_native_fsys_remove(tmp_61);
 
- const char *arg_full = 0, *arg_61 = 0;
- if (mode == 1u) {
-  arg_full = tmp_full;
-  if (pm.total_shots == 16u) arg_61 = tmp_61;
- } else if (mode == 2u) {
-  arg_full = tmp_full;
- } else { /* mode == 3u: 61MP supersampled + album view */
-  if (pm.total_shots == 16u) arg_61 = tmp_61;
-  else arg_full = tmp_full;
+ const char *arg_full = want_full ? tmp_full : 0;
+ const char *arg_61   = want_61   ? tmp_61   : 0;
+
+ /* Map Sony 16-shot groups: [0..3]=g1(0,+0.5), [4..7]=g0(0,0), [8..11]=g3(+0.5,+0.5), [12..15]=g2(+0.5,0) */
+ const char *ptrs[R5_PXSHIFT_MAX_FRAMES];
+ if (use_shots == 4u && pm.total_shots == 16u) {
+  /* Extract unshifted g0 (shots 5..8) when down-selecting 4-shot from a 16-shot burst */
+  for (uint32_t i = 0; i < 4u; i++) ptrs[i] = g_ps_paths[4u + i];
+ } else if (use_shots == 8u) {
+  /* Symmetric diagonal Quincunx: g0 (shots 5..8) + g3 (shots 9..12) */
+  for (uint32_t i = 0; i < 4u; i++) { ptrs[i] = g_ps_paths[4u + i]; ptrs[4u + i] = g_ps_paths[8u + i]; }
+ } else if (use_shots == 12u) {
+  /* 3-group super-res: g0 (5..8) + g1 (1..4) + g3 (9..12) */
+  for (uint32_t i = 0; i < 4u; i++) {
+   ptrs[i] = g_ps_paths[4u + i]; ptrs[4u + i] = g_ps_paths[i]; ptrs[8u + i] = g_ps_paths[8u + i];
+  }
+ } else {
+  for (uint32_t i = 0; i < use_shots; i++) ptrs[i] = g_ps_paths[i];
  }
 
- const char *ptrs[R5_PXSHIFT_MAX_FRAMES];
- for (uint32_t i = 0; i < pm.total_shots; i++) ptrs[i] = g_ps_paths[i];
-
  if (log_fn) {
-  uint32_t sv[4] = { mode, pm.total_shots, pm.compression, pm.group_id };
+  uint32_t sv[4] = { mode, use_shots, pm.compression, pm.group_id };
   (void)log_fn((unsigned)drv, "PXSHIFT_START", g_ps_last_aname, 0, sv, 4);
  }
 
  r5_pxshift_stats st;
- int rc = r5_pxshift_process(io, ptrs, pm.total_shots, arg_full, arg_61, &st);
+ int rc = r5_pxshift_process(io, ptrs, use_shots, arg_full, arg_61, &st);
  (void)now_ms;
 
  /* Sony Fsys_Rename(old_full_path, new_basename) requires a same-directory basename as arg2! */
@@ -506,8 +533,8 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
    (void)r5_native_fsys_remove(fin_61);
    if (r5_native_fsys_rename(tmp_61, fn_61)) (void)r5_native_fsys_remove(tmp_61);
   }
-  /* Mode 3 (相册看): safely backup paired JPG and atomic same-dir swap into DCIM album slot */
-  if (mode == 3u && g_ps_last_jpg[0] && g_ps_last_dir[0] && g_ps_last_jname[0]) {
+  /* Album-view swap: safely backup paired JPG and atomic same-dir swap 61MP photo into DCIM slot */
+  if (do_album && g_ps_last_jpg[0] && g_ps_last_dir[0] && g_ps_last_jname[0]) {
    const char *src61 = arg_61 ? fin_61 : fin_full;
    char fn_bak[32], p_bak[64], p_swp[64];
    build_prefixed_name(fn_bak, "ORIG_", g_ps_last_aname, ".JPG");
@@ -525,14 +552,14 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
    }
   }
   if (log_fn) {
-   uint32_t ov[6] = { mode, st.shot_count, st.out_w, st.out_h, st.out_bytes, st.motion_permille };
-   (void)log_fn((unsigned)drv, "PXSHIFT_OK", fn_full, 0, ov, 6);
+   uint32_t ov[6] = { mode, st.shot_count, st.out_w, st.out_h, st.out_bytes ? st.out_bytes : st.preview_bytes, st.motion_permille };
+   (void)log_fn((unsigned)drv, "PXSHIFT_OK", arg_full ? fn_full : fn_61, 0, ov, 6);
   }
  } else {
   (void)r5_native_fsys_remove(tmp_full);
   (void)r5_native_fsys_remove(tmp_61);
   if (log_fn) {
-   uint32_t ev[4] = { mode, pm.total_shots, st.out_w, st.out_h };
+   uint32_t ev[4] = { mode, use_shots, st.out_w, st.out_h };
    (void)log_fn((unsigned)drv, (rc == R5_UHDR_CANCELED) ? "PXSHIFT_CANCEL" : "PXSHIFT_ERR",
                 g_ps_last_aname, rc, ev, 4);
   }
