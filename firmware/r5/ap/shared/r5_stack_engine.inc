@@ -1056,7 +1056,7 @@ int r5_fstack_process(const r5_uhdr_io *io,
  je_build_enc(dc_bits, dc_vals, y_dc_c, y_dc_l); je_build_enc(ac_bits, ac_vals, y_ac_c, y_ac_l);
  je_build_enc(dc_c_bits, dc_c_vals, c_dc_c, c_dc_l); je_build_enc(ac_c_bits, ac_c_vals, c_ac_c, c_ac_l);
  float inv_qy[64], inv_qc[64];
- for (int i = 0; i < 64; i++) { inv_qy[i] = 1.0f / (float)q94_y_nat[i]; inv_qc[i] = 1.0f / (float)q94_c_nat[i]; }
+ sj_init_aan_invq(q94_y_nat, inv_qy); sj_init_aan_invq(q94_c_nat, inv_qc);
  int prev_dc[3] = {0, 0, 0};
 
  float cx_out = 0.5f * (float)(out_w - 1u), cy_out = 0.5f * (float)(out_h - 1u);
@@ -1394,8 +1394,8 @@ cleanup:
  * ============================================================================ */
 
 #define PS_MAX_TX      32u
-#define PS_RING_H      36u /* 34 active rows + 2 overlap rows (~11 MiB for 16 files -> 32-row strips!) */
-#define PS_READ_BATCH  8u  /* 8-row read scratch (~150 KiB), chunked at 64 KiB in io_read_at */
+#define PS_RING_MAX_H  100u /* Adaptive 100/68/36-row ring (96/64/32-row strips -> 3x fewer Fsys_Open!) */
+#define PS_READ_BATCH  16u  /* 16-row ARW2 scratch (~150 KiB); comp=1 reads directly into ring! */
 #define PS_CHUNK_SZ    8192u
 
 /* Compact resumable LJ92 tile state (~240 bytes -> 16*20 = ~77 KiB total!) */
@@ -1423,8 +1423,8 @@ typedef struct {
  int32_t  cur_ty;
  lj92_tile_st tiles[PS_MAX_TX];
  uint16_t sony_lut[2048];
- uint16_t *ring;       /* [PS_RING_H * raw_w] circular raw row ring */
- int32_t  ring_ry[PS_RING_H];
+ uint16_t *ring;       /* [ring_h * raw_w] circular raw row ring */
+ int32_t  ring_ry[PS_RING_MAX_H];
 } ps_arw_src;
 
 static int lj92_tile_init_header(const r5_uhdr_io *io, uint64_t h,
@@ -1508,7 +1508,7 @@ static int lj92_tile_init_header(const r5_uhdr_io *io, uint64_t h,
 /* Advance resumable LJ92 tile by `n_bayer_rows` (must be even when ncomp==4) */
 static int lj92_tile_advance_rows(const r5_uhdr_io *io, uint64_t h, lj92_tile_st *st,
                                   huff_dec ht[4], uint8_t *cbuf,
-                                  uint16_t *ring, uint32_t raw_w,
+                                  uint16_t *ring, uint32_t ring_h, uint32_t raw_w,
                                   uint32_t tile_x0, uint32_t tile_y0,
                                   uint32_t bayer_y_start, uint32_t n_bayer_rows) {
  if (!st->valid) return -1;
@@ -1577,8 +1577,8 @@ static int lj92_tile_advance_rows(const r5_uhdr_io *io, uint64_t h, lj92_tile_st
 
  for (; st->cur_y < target_sy; st->cur_y++) {
   uint32_t by0 = tile_y0 + st->cur_y * step_y;
-  uint16_t *r0 = ring + (size_t)(by0 % PS_RING_H) * raw_w + tile_x0;
-  uint16_t *r1 = (step_y == 2u) ? (ring + (size_t)((by0 + 1u) % PS_RING_H) * raw_w + tile_x0) : 0;
+  uint16_t *r0 = ring + (size_t)(by0 % ring_h) * raw_w + tile_x0;
+  uint16_t *r1 = (step_y == 2u) ? (ring + (size_t)((by0 + 1u) % ring_h) * raw_w + tile_x0) : 0;
   if (st->ncomp == 4u) {
    int32_t c0 = st->row_first[0], c1 = st->row_first[1], c2 = st->row_first[2], c3 = st->row_first[3];
    const huff_dec *h0 = &ht[st->comp_ht[0]], *h1 = &ht[st->comp_ht[1]];
@@ -1639,12 +1639,12 @@ static int lj92_tile_advance_rows(const r5_uhdr_io *io, uint64_t h, lj92_tile_st
 }
 
 static int ps_src_ensure_rows(const r5_uhdr_io *io, ps_arw_src *src, const char *path,
-                              uint32_t y_beg, uint32_t y_end,
+                              uint32_t ring_h, uint32_t y_beg, uint32_t y_end,
                               huff_dec ht[4], uint8_t *cbuf, uint8_t *raw_row_buf) {
  if (y_end >= src->info.raw_h) y_end = src->info.raw_h - 1u;
  int need = 0;
  for (uint32_t y = y_beg; y <= y_end; y++) {
-  if (src->ring_ry[y % PS_RING_H] != (int32_t)y) { need = 1; break; }
+  if (src->ring_ry[y % ring_h] != (int32_t)y) { need = 1; break; }
  }
  if (!need) return 0;
 
@@ -1656,7 +1656,7 @@ static int ps_src_ensure_rows(const r5_uhdr_io *io, ps_arw_src *src, const char 
  int ret = 0;
  if (src->info.compression == 7u) {
   for (uint32_t y = y_beg; y <= y_end; ) {
-   uint32_t slot = y % PS_RING_H;
+   uint32_t slot = y % ring_h;
    if (src->ring_ry[slot] == (int32_t)y) { y++; continue; }
    uint32_t ty = y / src->info.tile_h;
    uint32_t tile_y0 = ty * src->info.tile_h;
@@ -1677,40 +1677,62 @@ static int ps_src_ensure_rows(const r5_uhdr_io *io, ps_arw_src *src, const char 
    /* Keep even count when ncomp == 4 */
    uint32_t n_rows = batch_end - y;
    if ((src->tiles[0].ncomp == 4u) && (n_rows & 1u) && (y + n_rows < tile_y1)) n_rows++;
-   if (n_rows > PS_RING_H) n_rows = PS_RING_H & ~1u;
+   if (n_rows > ring_h) n_rows = ring_h & ~1u;
    for (uint32_t tx = 0; tx < src->tx_cnt; tx++) {
     if (lj92_tile_advance_rows(io, src->handle, &src->tiles[tx], ht, cbuf,
-                               src->ring, src->info.raw_w,
+                               src->ring, ring_h, src->info.raw_w,
                                tx * src->info.tile_w, tile_y0, y, n_rows)) {
      ret = -1; goto out_close;
     }
    }
-   for (uint32_t k = 0; k < n_rows; k++) src->ring_ry[(y + k) % PS_RING_H] = (int32_t)(y + k);
+   for (uint32_t k = 0; k < n_rows; k++) src->ring_ry[(y + k) % ring_h] = (int32_t)(y + k);
    y += n_rows;
   }
- } else {
-  uint32_t stride = (src->info.compression == 1u) ? (src->info.raw_w * 2u) : src->info.raw_w;
-  /* 8-row batched SD reads (chunked at 64 KiB inside io_read_at) */
+ } else if (src->info.compression == 1u) {
+  uint32_t raw_w = src->info.raw_w;
+  uint32_t stride = raw_w * 2u;
+  /* Zero-copy direct-to-ring contiguous reads (at most 2 seeks per strip across ring wrap!) */
   for (uint32_t y = y_beg; y <= y_end; ) {
-   if (src->ring_ry[y % PS_RING_H] == (int32_t)y) { y++; continue; }
+   uint32_t slot = y % ring_h;
+   if (src->ring_ry[slot] == (int32_t)y) { y++; continue; }
+   uint32_t max_run = ring_h - slot;
+   uint32_t y1 = y;
+   while (y1 < y_end && (y1 - y + 1u) < max_run &&
+          src->ring_ry[(y1 + 1u) % ring_h] != (int32_t)(y1 + 1u)) y1++;
+   uint32_t nbatch = y1 - y + 1u;
+   uint16_t *dst = src->ring + (size_t)slot * raw_w;
+   if (io_read_at(io, src->handle, (uint64_t)src->info.strip_off + (uint64_t)y * stride,
+                  dst, nbatch * stride)) {
+    ret = -1; goto out_close;
+   }
+   size_t n_px = (size_t)nbatch * raw_w;
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+   for (size_t i = 0; i < n_px; i++) dst[i] &= 0x3fffu;
+#else
+   const uint8_t *rb = (const uint8_t *)dst;
+   for (size_t i = 0; i < n_px; i++) dst[i] = rd16le(rb + i * 2u) & 0x3fffu;
+#endif
+   for (uint32_t b = 0; b < nbatch; b++) src->ring_ry[slot + b] = (int32_t)(y + b);
+   y = y1 + 1u;
+  }
+ } else {
+  uint32_t stride = src->info.raw_w;
+  /* 16-row batched ARW2 reads (chunked at 64 KiB inside io_read_at) */
+  for (uint32_t y = y_beg; y <= y_end; ) {
+   if (src->ring_ry[y % ring_h] == (int32_t)y) { y++; continue; }
    uint32_t y1 = y;
    while (y1 < y_end && (y1 - y + 1u) < PS_READ_BATCH &&
-          src->ring_ry[(y1 + 1u) % PS_RING_H] != (int32_t)(y1 + 1u)) y1++;
+          src->ring_ry[(y1 + 1u) % ring_h] != (int32_t)(y1 + 1u)) y1++;
    uint32_t nbatch = y1 - y + 1u;
    if (io_read_at(io, src->handle, (uint64_t)src->info.strip_off + (uint64_t)y * stride,
-                  raw_row_buf, (uint64_t)nbatch * stride)) {
+                  raw_row_buf, nbatch * stride)) {
     ret = -1; goto out_close;
    }
    for (uint32_t b = 0; b < nbatch; b++) {
     uint32_t ry = y + b;
-    uint32_t slot = ry % PS_RING_H;
+    uint32_t slot = ry % ring_h;
     uint16_t *dst = src->ring + (size_t)slot * src->info.raw_w;
-    const uint8_t *rb = raw_row_buf + (size_t)b * stride;
-    if (src->info.compression == 1u) {
-     for (uint32_t x = 0; x < src->info.raw_w; x++) dst[x] = rd16le(rb + x * 2u) & 0x3fffu;
-    } else {
-     decode_arw2_row(rb, dst, src->info.raw_w, src->sony_lut);
-    }
+    decode_arw2_row(raw_row_buf + (size_t)b * stride, dst, src->info.raw_w, src->sony_lut);
     src->ring_ry[slot] = (int32_t)ry;
    }
    y = y1 + 1u;
@@ -1737,11 +1759,11 @@ static void ps_write_jpeg_headers(sjenc *enc, uint32_t w, uint32_t h, uint16_t o
  t[22] = 0x10; t[23] = 0x01; t[24] = 2; t[26] = 10; t[30] = 68;
  /* Tag 2: Orientation (inline short) */
  t[34] = 0x12; t[35] = 0x01; t[36] = 3; t[38] = 1; t[42] = (uint8_t)(orient >= 1u && orient <= 8u ? orient : 1u);
- /* Tag 3: Software "R5-PXSHIFT-4.11" @ +80 (16 bytes) */
+ /* Tag 3: Software "R5-PXSHIFT-4.12" @ +80 (16 bytes) */
  t[46] = 0x31; t[47] = 0x01; t[48] = 2; t[50] = 16; t[54] = 80;
  u_copy(t + 62, "SONY", 5);
  u_copy(t + 68, "ILCE-7RM5", 10);
- u_copy(t + 80, "R5-PXSHIFT-4.11", 16);
+ u_copy(t + 80, "R5-PXSHIFT-4.12", 16);
  sj_bytes(enc, app1, 132);
  {
   uint8_t dqt[69]; dqt[0] = 0xff; dqt[1] = 0xdb; wr16be(dqt + 2, 67);
@@ -1795,6 +1817,213 @@ static void ps_emit_mcu_band(sjenc *enc, uint32_t *flushed,
  }
 }
 
+static inline __attribute__((always_inline)) int ps_srgb_lookup(const uint8_t *lut, float v4096) {
+ if (__builtin_expect(v4096 <= 0.0f, 0)) return 0;
+ if (__builtin_expect(v4096 < 8192.5f, 1)) return lut[(int)(v4096 + 0.5f)];
+ if (v4096 < 8724.0f)  return 251;
+ if (v4096 < 10895.0f) return 252;
+ if (v4096 < 17285.0f) return 253;
+ if (v4096 < 43418.0f) return 254;
+ return 255;
+}
+
+/* Pass 1: Demosaic Frame-0 bilinear once per raw row into L2-resident (f0_g, f0_rg, f0_bg) arrays */
+static __attribute__((noinline)) void ps_demosaic_f0_row(
+  const uint16_t * restrict q0m, const uint16_t * restrict q00, const uint16_t * restrict q0p,
+  uint32_t base_w, uint32_t pr, float blk0, float blk1, float blk3,
+  float * restrict f0_g, float * restrict f0_rg, float * restrict f0_bg) {
+ if (!pr) {
+  for (uint32_t dx = 0; dx < base_w; dx += 2u) {
+   /* Even dx: Gr site */
+   float r = 0.5f * (float)(q00[dx] + q00[dx + 2u]) - blk0;
+   float g = (float)q00[dx + 1u] - blk1;
+   float b = 0.5f * (float)(q0m[dx + 1u] + q0p[dx + 1u]) - blk3;
+   if (r < 0.0f) r = 0.0f; if (g < 0.0f) g = 0.0f; if (b < 0.0f) b = 0.0f;
+   f0_g[dx] = g; f0_rg[dx] = r - g; f0_bg[dx] = b - g;
+   /* Odd dx+1: R site */
+   uint32_t dx1 = dx + 1u;
+   r = (float)q00[dx1 + 1u] - blk0;
+   g = 0.25f * (float)(q00[dx1] + q00[dx1 + 2u] + q0m[dx1 + 1u] + q0p[dx1 + 1u]) - blk1;
+   b = 0.25f * (float)(q0m[dx1] + q0m[dx1 + 2u] + q0p[dx1] + q0p[dx1 + 2u]) - blk3;
+   if (r < 0.0f) r = 0.0f; if (g < 0.0f) g = 0.0f; if (b < 0.0f) b = 0.0f;
+   f0_g[dx1] = g; f0_rg[dx1] = r - g; f0_bg[dx1] = b - g;
+  }
+ } else {
+  for (uint32_t dx = 0; dx < base_w; dx += 2u) {
+   /* Even dx: B site */
+   float r = 0.25f * (float)(q0m[dx] + q0m[dx + 2u] + q0p[dx] + q0p[dx + 2u]) - blk0;
+   float g = 0.25f * (float)(q00[dx] + q00[dx + 2u] + q0m[dx + 1u] + q0p[dx + 1u]) - blk1;
+   float b = (float)q00[dx + 1u] - blk3;
+   if (r < 0.0f) r = 0.0f; if (g < 0.0f) g = 0.0f; if (b < 0.0f) b = 0.0f;
+   f0_g[dx] = g; f0_rg[dx] = r - g; f0_bg[dx] = b - g;
+   /* Odd dx+1: Gb site */
+   uint32_t dx1 = dx + 1u;
+   r = 0.5f * (float)(q0m[dx1 + 1u] + q0p[dx1 + 1u]) - blk0;
+   g = (float)q00[dx1 + 1u] - blk1;
+   b = 0.5f * (float)(q00[dx1] + q00[dx1 + 2u]) - blk3;
+   if (r < 0.0f) r = 0.0f; if (g < 0.0f) g = 0.0f; if (b < 0.0f) b = 0.0f;
+   f0_g[dx1] = g; f0_rg[dx1] = r - g; f0_bg[dx1] = b - g;
+  }
+ }
+}
+
+/* Pass 2: Synthesize ONE Pixel-Shift group row with 4-wide NEON SIMD & zero-division static fast path */
+static __attribute__((noinline)) void ps_synth_group_row(
+  const uint16_t * restrict p0, const uint16_t * restrict p1,
+  const uint16_t * restrict p2, const uint16_t * restrict p3,
+  const float * restrict f0_g, const float * restrict f0_rg, const float * restrict f0_bg,
+  uint32_t base_w, uint32_t out_stride,
+  const float blk[4], const float MS[3][3], const uint8_t * restrict srgb_lut,
+  uint8_t * restrict dy, uint8_t * restrict db, uint8_t * restrict dr_out,
+  uint64_t *motion_px) {
+ const float b0 = blk[0], b1 = blk[1], b2 = blk[2], b3 = blk[3];
+ const float m00 = MS[0][0], m01 = MS[0][1], m02 = MS[0][2];
+ const float m10 = MS[1][0], m11 = MS[1][1], m12 = MS[1][2];
+ const float m20 = MS[2][0], m21 = MS[2][1], m22 = MS[2][2];
+ uint64_t mpx = 0;
+
+#if defined(__clang__)
+ typedef float ps_f4 __attribute__((ext_vector_type(4)));
+ typedef int32_t ps_i4 __attribute__((ext_vector_type(4)));
+ const ps_f4 vz = (ps_f4)(0.0f);
+ const ps_f4 vb0 = (ps_f4)(b0), vb1 = (ps_f4)(b1), vb2 = (ps_f4)(b2), vb3 = (ps_f4)(b3);
+ const ps_f4 vm00 = (ps_f4)(m00), vm01 = (ps_f4)(m01), vm02 = (ps_f4)(m02);
+ const ps_f4 vm10 = (ps_f4)(m10), vm11 = (ps_f4)(m11), vm12 = (ps_f4)(m12);
+ const ps_f4 vm20 = (ps_f4)(m20), vm21 = (ps_f4)(m21), vm22 = (ps_f4)(m22);
+ const ps_f4 vhalf = (ps_f4)(0.5f);
+ const ps_f4 v140 = (ps_f4)(140.0f), v220 = (ps_f4)(220.0f), v260 = (ps_f4)(260.0f);
+ const ps_f4 vt18 = (ps_f4)(0.18f), vt16 = (ps_f4)(0.16f), vt38 = (ps_f4)(0.38f);
+ const ps_f4 vhi = (ps_f4)(8192.5f);
+
+ for (uint32_t dx = 0; dx < base_w; dx += 4u) {
+  ps_f4 ps_R  = (ps_f4){ (float)p0[dx], (float)p1[dx+1u], (float)p0[dx+2u], (float)p1[dx+3u] } - vb0;
+  ps_f4 ps_Gr = (ps_f4){ (float)p1[dx], (float)p0[dx+1u], (float)p1[dx+2u], (float)p0[dx+3u] } - vb1;
+  ps_f4 ps_Gb = (ps_f4){ (float)p2[dx], (float)p3[dx+1u], (float)p2[dx+2u], (float)p3[dx+3u] } - vb2;
+  ps_f4 ps_B  = (ps_f4){ (float)p3[dx], (float)p2[dx+1u], (float)p3[dx+2u], (float)p2[dx+3u] } - vb3;
+  ps_R  = ps_R  > vz ? ps_R  : vz;
+  ps_Gr = ps_Gr > vz ? ps_Gr : vz;
+  ps_Gb = ps_Gb > vz ? ps_Gb : vz;
+  ps_B  = ps_B  > vz ? ps_B  : vz;
+
+  ps_f4 ps_G = (ps_Gr + ps_Gb) * vhalf;
+  ps_f4 fg  = (ps_f4){ f0_g[dx],  f0_g[dx+1u],  f0_g[dx+2u],  f0_g[dx+3u] };
+  ps_f4 frg = (ps_f4){ f0_rg[dx], f0_rg[dx+1u], f0_rg[dx+2u], f0_rg[dx+3u] };
+  ps_f4 fbg = (ps_f4){ f0_bg[dx], f0_bg[dx+1u], f0_bg[dx+2u], f0_bg[dx+3u] };
+
+  ps_f4 gd = ps_Gr - ps_Gb; gd = gd < vz ? -gd : gd;
+  ps_f4 cd_r = (ps_R - ps_G) - frg; cd_r = cd_r < vz ? -cd_r : cd_r;
+  ps_f4 cd_b = (ps_B - ps_G) - fbg; cd_b = cd_b < vz ? -cd_b : cd_b;
+  ps_f4 cd_m = cd_r > cd_b ? cd_r : cd_b;
+  ps_f4 dg0 = ps_G - fg; dg0 = dg0 < vz ? -dg0 : dg0;
+
+  ps_f4 g_den = ps_G + v140;
+  ps_f4 sum_g = ps_G + fg;
+  ps_i4 m_any = (gd > vt18 * g_den) | (cd_m > vt16 * (sum_g + v220)) | (dg0 > vt38 * (sum_g + v260));
+  if (__builtin_expect((m_any[0] | m_any[1] | m_any[2] | m_any[3]) != 0, 0)) {
+   for (int j = 0; j < 4; j++) {
+    if (!m_any[j]) continue;
+    float sg = sum_g[j];
+    float mot = smoothstepf(0.18f, 0.38f, gd[j] / g_den[j]);
+    float mot_c = smoothstepf(0.16f, 0.34f, cd_m[j] / (sg + 220.0f));
+    if (mot_c > mot) mot = mot_c;
+    float mot_l = smoothstepf(0.38f, 0.65f, dg0[j] / (sg + 260.0f));
+    if (mot_l > mot) mot = mot_l;
+    if (mot > 0.25f) mpx++;
+    if (mot > 0.01f) {
+     float fg_j = fg[j];
+     ps_R[j] += mot * ((frg[j] + fg_j) - ps_R[j]);
+     ps_G[j] += mot * (fg_j - ps_G[j]);
+     ps_B[j] += mot * ((fbg[j] + fg_j) - ps_B[j]);
+    }
+   }
+  }
+
+  ps_f4 R = vm00 * ps_R + vm01 * ps_G + vm02 * ps_B;
+  ps_f4 G = vm10 * ps_R + vm11 * ps_G + vm12 * ps_B;
+  ps_f4 B = vm20 * ps_R + vm21 * ps_G + vm22 * ps_B;
+  ps_i4 hi = (R >= vhi) | (G >= vhi) | (B >= vhi);
+  ps_i4 sr8, sg8, sb8;
+  if (__builtin_expect((hi[0] | hi[1] | hi[2] | hi[3]) == 0, 1)) {
+   R = (R > vz ? R : vz) + vhalf;
+   G = (G > vz ? G : vz) + vhalf;
+   B = (B > vz ? B : vz) + vhalf;
+   ps_i4 ir = __builtin_convertvector(R, ps_i4);
+   ps_i4 ig = __builtin_convertvector(G, ps_i4);
+   ps_i4 ib = __builtin_convertvector(B, ps_i4);
+   sr8 = (ps_i4){ srgb_lut[ir[0]], srgb_lut[ir[1]], srgb_lut[ir[2]], srgb_lut[ir[3]] };
+   sg8 = (ps_i4){ srgb_lut[ig[0]], srgb_lut[ig[1]], srgb_lut[ig[2]], srgb_lut[ig[3]] };
+   sb8 = (ps_i4){ srgb_lut[ib[0]], srgb_lut[ib[1]], srgb_lut[ib[2]], srgb_lut[ib[3]] };
+  } else {
+   sr8 = (ps_i4){ ps_srgb_lookup(srgb_lut, R[0]), ps_srgb_lookup(srgb_lut, R[1]),
+                  ps_srgb_lookup(srgb_lut, R[2]), ps_srgb_lookup(srgb_lut, R[3]) };
+   sg8 = (ps_i4){ ps_srgb_lookup(srgb_lut, G[0]), ps_srgb_lookup(srgb_lut, G[1]),
+                  ps_srgb_lookup(srgb_lut, G[2]), ps_srgb_lookup(srgb_lut, G[3]) };
+   sb8 = (ps_i4){ ps_srgb_lookup(srgb_lut, B[0]), ps_srgb_lookup(srgb_lut, B[1]),
+                  ps_srgb_lookup(srgb_lut, B[2]), ps_srgb_lookup(srgb_lut, B[3]) };
+  }
+  ps_i4 vy = ( 77 * sr8 + 150 * sg8 +  29 * sb8 + 128) >> 8;
+  ps_i4 vb = ((-43 * sr8 -  85 * sg8 + 128 * sb8 + 128) >> 8) + 128;
+  ps_i4 vr = ((128 * sr8 - 107 * sg8 -  21 * sb8 + 128) >> 8) + 128;
+  dy[0] = (uint8_t)vy[0]; dy[out_stride] = (uint8_t)vy[1];
+  dy[out_stride*2u] = (uint8_t)vy[2]; dy[out_stride*3u] = (uint8_t)vy[3];
+  db[0] = (uint8_t)vb[0]; db[out_stride] = (uint8_t)vb[1];
+  db[out_stride*2u] = (uint8_t)vb[2]; db[out_stride*3u] = (uint8_t)vb[3];
+  dr_out[0] = (uint8_t)vr[0]; dr_out[out_stride] = (uint8_t)vr[1];
+  dr_out[out_stride*2u] = (uint8_t)vr[2]; dr_out[out_stride*3u] = (uint8_t)vr[3];
+  dy += out_stride * 4u; db += out_stride * 4u; dr_out += out_stride * 4u;
+ }
+#else
+ #define PS_DO_PX(vR, vGr, vGb, vB, idx) do { \
+  float ps_R  = (float)(vR)  - b0; if (ps_R  < 0.0f) ps_R  = 0.0f; \
+  float ps_Gr = (float)(vGr) - b1; if (ps_Gr < 0.0f) ps_Gr = 0.0f; \
+  float ps_Gb = (float)(vGb) - b2; if (ps_Gb < 0.0f) ps_Gb = 0.0f; \
+  float ps_B  = (float)(vB)  - b3; if (ps_B  < 0.0f) ps_B  = 0.0f; \
+  float ps_G = 0.5f * (ps_Gr + ps_Gb); \
+  float gd = ps_Gr - ps_Gb; if (gd < 0.0f) gd = -gd; \
+  float fg = f0_g[idx], frg = f0_rg[idx], fbg = f0_bg[idx]; \
+  float cd_r = (ps_R - ps_G) - frg; if (cd_r < 0.0f) cd_r = -cd_r; \
+  float cd_b = (ps_B - ps_G) - fbg; if (cd_b < 0.0f) cd_b = -cd_b; \
+  float cd_m = cd_r > cd_b ? cd_r : cd_b; \
+  float dg0 = ps_G - fg; if (dg0 < 0.0f) dg0 = -dg0; \
+  float g_den = ps_G + 140.0f; \
+  float sum_g = ps_G + fg; \
+  if (__builtin_expect(gd > 0.18f * g_den || \
+                       cd_m > 0.16f * (sum_g + 220.0f) || \
+                       dg0 > 0.38f * (sum_g + 260.0f), 0)) { \
+   float mot = smoothstepf(0.18f, 0.38f, gd / g_den); \
+   float mot_c = smoothstepf(0.16f, 0.34f, cd_m / (sum_g + 220.0f)); \
+   if (mot_c > mot) mot = mot_c; \
+   float mot_l = smoothstepf(0.38f, 0.65f, dg0 / (sum_g + 260.0f)); \
+   if (mot_l > mot) mot = mot_l; \
+   if (mot > 0.25f) mpx++; \
+   if (mot > 0.01f) { \
+    ps_R += mot * ((frg + fg) - ps_R); \
+    ps_G += mot * (fg - ps_G); \
+    ps_B += mot * ((fbg + fg) - ps_B); \
+   } \
+  } \
+  float R = m00*ps_R + m01*ps_G + m02*ps_B; \
+  float G = m10*ps_R + m11*ps_G + m12*ps_B; \
+  float B = m20*ps_R + m21*ps_G + m22*ps_B; \
+  int sr8 = ps_srgb_lookup(srgb_lut, R); \
+  int sg8 = ps_srgb_lookup(srgb_lut, G); \
+  int sb8 = ps_srgb_lookup(srgb_lut, B); \
+  *dy     = (uint8_t)(( 77 * sr8 + 150 * sg8 +  29 * sb8 + 128) >> 8); \
+  *db     = (uint8_t)(((-43 * sr8 -  85 * sg8 + 128 * sb8 + 128) >> 8) + 128); \
+  *dr_out = (uint8_t)(((128 * sr8 - 107 * sg8 -  21 * sb8 + 128) >> 8) + 128); \
+  dy += out_stride; db += out_stride; dr_out += out_stride; \
+ } while (0)
+
+ for (uint32_t dx = 0; dx < base_w; dx += 2u) {
+  PS_DO_PX(p0[dx],      p1[dx],      p2[dx],      p3[dx],      dx);
+  uint32_t dx1 = dx + 1u;
+  PS_DO_PX(p1[dx1],     p0[dx1],     p3[dx1],     p2[dx1],     dx1);
+ }
+ #undef PS_DO_PX
+#endif
+ *motion_px += mpx;
+}
+
 int r5_pxshift_process(const r5_uhdr_io *io,
                        const char *const *paths,
                        uint32_t count,
@@ -1815,11 +2044,11 @@ int r5_pxshift_process(const r5_uhdr_io *io,
 
  int rc = R5_UHDR_OK;
  uint32_t err_stage = 0, err_idx = 0;
- int keep_arw_open = (count <= 4u); /* <=5 FDs total on Sony RTOS! 16-shot opens 1 ARW per 32-row strip */
+ int keep_arw_open = (count <= 4u); /* <=5 FDs total on Sony RTOS! 16-shot opens 1 ARW per strip (<=3 FDs) */
  uint16_t orient = 1u;
  for (uint32_t k = 0; k < count; k++) {
   srcs[k].cur_ty = -1;
-  for (uint32_t r = 0; r < PS_RING_H; r++) srcs[k].ring_ry[r] = -1;
+  for (uint32_t r = 0; r < PS_RING_MAX_H; r++) srcs[k].ring_ry[r] = -1;
   if (io->open_ro(io->ctx, paths[k], &srcs[k].handle)) { rc = R5_UHDR_ERR_IO; err_stage = 1u; err_idx = k; break; }
   srcs[k].open = 1;
 
@@ -1870,12 +2099,31 @@ int r5_pxshift_process(const r5_uhdr_io *io,
   } else if (ai->compression == 32767u) {
    build_sony_lut(ai->curve, srcs[k].sony_lut);
   }
-  srcs[k].ring = (uint16_t *)io->alloc(io->ctx, (size_t)PS_RING_H * ai->raw_w * sizeof(uint16_t));
-  if (!srcs[k].ring) { rc = R5_UHDR_ERR_NOMEM; err_stage = 2u; err_idx = k; break; }
   if (!keep_arw_open) { io->close(io->ctx, srcs[k].handle); srcs[k].open = 0; }
  }
 
  const arw_info *i0 = &srcs[0].info;
+ /* Adaptive ring height for 16-shot: 100 rows (96-row strips, ~30 MiB, 3x fewer Fsys_Open!)
+  * with automatic graceful fallback to 68 -> 36 rows if heap is tight. */
+ uint32_t ring_h = is16 ? 100u : 36u;
+ if (rc == R5_UHDR_OK) {
+  static const uint32_t ring_try[3] = { 100u, 68u, 36u };
+  int ok_ring = 0;
+  for (int ti = is16 ? 0 : 2; ti < 3; ti++) {
+   ring_h = ring_try[ti];
+   ok_ring = 1;
+   for (uint32_t k = 0; k < count; k++) {
+    srcs[k].ring = (uint16_t *)io->alloc(io->ctx, (size_t)ring_h * i0->raw_w * sizeof(uint16_t));
+    if (!srcs[k].ring) { ok_ring = 0; break; }
+   }
+   if (ok_ring) break;
+   for (uint32_t k = 0; k < count; k++) {
+    if (srcs[k].ring) { io->free(io->ctx, srcs[k].ring); srcs[k].ring = 0; }
+   }
+  }
+  if (!ok_ring) { rc = R5_UHDR_ERR_NOMEM; err_stage = 2u; err_idx = 0u; }
+ }
+
  uint32_t eff_x = (i0->crop_w ? i0->crop_x : 0u) & ~1u;
  uint32_t eff_y = (i0->crop_h ? i0->crop_y : 0u) & ~1u;
  uint32_t base_w = (i0->crop_w ? i0->crop_w : i0->raw_w) & ~15u;
@@ -1908,6 +2156,7 @@ int r5_pxshift_process(const r5_uhdr_io *io,
 
  huff_dec *ht = 0;
  uint8_t *cbuf = 0, *raw_row_buf = 0, *srgb_lut = 0;
+ float *f0_buf = 0;
  uint8_t *my_f = 0, *mb_f = 0, *mr_f = 0, *jbuf_f = 0;
  uint8_t *my_p = 0, *mb_p = 0, *mr_p = 0, *jbuf_p = 0;
  uint64_t ff_h = 0, fp_h = 0;
@@ -1917,10 +2166,14 @@ int r5_pxshift_process(const r5_uhdr_io *io,
 
  if (rc != R5_UHDR_OK) goto cleanup;
  rc = R5_UHDR_ERR_NOMEM;
- ht = (huff_dec *)io->alloc(io->ctx, 4u * sizeof(huff_dec));
- cbuf = (uint8_t *)io->alloc(io->ctx, PS_CHUNK_SZ);
- raw_row_buf = (uint8_t *)io->alloc(io->ctx, (size_t)PS_READ_BATCH * i0->raw_w * 2u);
- srgb_lut = (uint8_t *)io->alloc(io->ctx, 4097u);
+ if (i0->compression == 7u) {
+  ht = (huff_dec *)io->alloc(io->ctx, 4u * sizeof(huff_dec));
+  cbuf = (uint8_t *)io->alloc(io->ctx, PS_CHUNK_SZ);
+ } else if (i0->compression == 32767u) {
+  raw_row_buf = (uint8_t *)io->alloc(io->ctx, (size_t)PS_READ_BATCH * i0->raw_w);
+ }
+ srgb_lut = (uint8_t *)io->alloc(io->ctx, 8193u);
+ f0_buf = (float *)io->alloc(io->ctx, (size_t)base_w * 3u * sizeof(float));
  my_f = (uint8_t *)io->alloc(io->ctx, (size_t)full_w * 16u);
  mb_f = (uint8_t *)io->alloc(io->ctx, (size_t)full_w * 16u);
  mr_f = (uint8_t *)io->alloc(io->ctx, (size_t)full_w * 16u);
@@ -1931,12 +2184,16 @@ int r5_pxshift_process(const r5_uhdr_io *io,
   mr_p = (uint8_t *)io->alloc(io->ctx, (size_t)base_w * 16u);
   jbuf_p = (uint8_t *)io->alloc(io->ctx, 65536u);
  }
- if (!ht || !cbuf || !raw_row_buf || !srgb_lut || !my_f || !mb_f || !mr_f ||
+ if ((i0->compression == 7u && (!ht || !cbuf)) ||
+     (i0->compression == 32767u && !raw_row_buf) ||
+     !srgb_lut || !f0_buf || !my_f || !mb_f || !mr_f ||
      (want_full && !jbuf_f) || (want_prev && (!my_p || !mb_p || !mr_p || !jbuf_p))) goto cleanup;
+ float *f0_g_arr = f0_buf, *f0_rg_arr = f0_buf + base_w, *f0_bg_arr = f0_buf + (size_t)base_w * 2u;
 
- for (int i = 0; i <= 4096; i++) {
+ /* Pre-bake filmic highlight knee (>0.78) + sRGB gamma + subtle Sony S-curve over [0.0 .. 2.0] */
+ for (int i = 0; i <= 8192; i++) {
   float x = (float)i * (1.0f / 4096.0f);
-  /* Subtle Sony-like filmic S-curve + sRGB gamma */
+  if (x > 0.78f) x = 0.78f + 0.22f * ((x - 0.78f) / ((x - 0.78f) + 0.22f));
   float s = lin_to_srgb_f(x);
   s = s + 0.04f * s * (1.0f - s) * (2.0f * s - 1.0f);
   srgb_lut[i] = (uint8_t)clamp_i((int)(s * 255.0f + 0.5f), 0, 255);
@@ -1957,9 +2214,9 @@ int r5_pxshift_process(const r5_uhdr_io *io,
  {
   uint32_t mid_y = eff_y + (base_h / 2u);
   if (mid_y + 2u < i0->raw_h &&
-      !ps_src_ensure_rows(io, &srcs[0], paths[0], mid_y, mid_y + 1u, ht, cbuf, raw_row_buf)) {
-   const uint16_t *r0 = srcs[0].ring + (size_t)(mid_y % PS_RING_H) * i0->raw_w;
-   const uint16_t *r1 = srcs[0].ring + (size_t)((mid_y + 1u) % PS_RING_H) * i0->raw_w;
+      !ps_src_ensure_rows(io, &srcs[0], paths[0], ring_h, mid_y, mid_y + 1u, ht, cbuf, raw_row_buf)) {
+   const uint16_t *r0 = srcs[0].ring + (size_t)(mid_y % ring_h) * i0->raw_w;
+   const uint16_t *r1 = srcs[0].ring + (size_t)((mid_y + 1u) % ring_h) * i0->raw_w;
    uint32_t hist[256]; u_zero(hist, sizeof(hist));
    uint32_t cnt_h = 0;
    for (uint32_t x = eff_x; x + 2u < eff_x + base_w; x += 4u) {
@@ -1977,7 +2234,7 @@ int r5_pxshift_process(const r5_uhdr_io *io,
    }
    /* Reset Frame 0 tile state cleanly before streaming from top */
    srcs[0].cur_ty = -1;
-   for (uint32_t r = 0; r < PS_RING_H; r++) srcs[0].ring_ry[r] = -1;
+   for (uint32_t r = 0; r < ring_h; r++) srcs[0].ring_ry[r] = -1;
   }
  }
 
@@ -2005,17 +2262,25 @@ int r5_pxshift_process(const r5_uhdr_io *io,
  je_build_enc(dc_bits, dc_vals, y_dc_c, y_dc_l); je_build_enc(ac_bits, ac_vals, y_ac_c, y_ac_l);
  je_build_enc(dc_c_bits, dc_c_vals, c_dc_c, c_dc_l); je_build_enc(ac_c_bits, ac_c_vals, c_ac_c, c_ac_l);
  float inv_qy[64], inv_qc[64];
- for (int i = 0; i < 64; i++) { inv_qy[i] = 1.0f / (float)q94_y_nat[i]; inv_qc[i] = 1.0f / (float)q94_c_nat[i]; }
+ sj_init_aan_invq(q94_y_nat, inv_qy); sj_init_aan_invq(q94_c_nat, inv_qc);
 
  static const float M[3][3] = {
   { +1.522197f, -0.339775f, -0.182423f },
   { -0.168875f, +1.632612f, -0.463737f },
   { -0.012806f, -0.417928f, +1.430735f }
  };
+ float k_r = 4096.0f * inv_rng * wr * exp_gain;
+ float k_g = 4096.0f * inv_rng * wg * exp_gain;
+ float k_b = 4096.0f * inv_rng * wb * exp_gain;
+ float MS[3][3] = {
+  { M[0][0] * k_r, M[0][1] * k_g, M[0][2] * k_b },
+  { M[1][0] * k_r, M[1][1] * k_g, M[1][2] * k_b },
+  { M[2][0] * k_r, M[2][1] * k_g, M[2][2] * k_b }
+ };
+ float blk0 = blk[0], blk1 = blk[1], blk3 = blk[3];
 
- /* Stream 32 raw rows per strip: ry_end-ry_beg+1 (=35) NEVER wraps PS_RING_H (=36),
-  * and 16-shot only opens 1 ARW FD at a time (<= 3 FDs total on Sony RTOS)! */
- uint32_t raw_step = 32u;
+ /* Stream `raw_step` (= ring_h - 4) raw rows per strip: nb+3 < ring_h NEVER wraps ring! */
+ uint32_t raw_step = ring_h - 4u;
  uint32_t full_fill = 0, prev_fill = 0;
  uint64_t total_px = 0, motion_px = 0;
 
@@ -2025,7 +2290,7 @@ int r5_pxshift_process(const r5_uhdr_io *io,
   uint32_t ry_beg = eff_y + by - 1u;
   uint32_t ry_end = eff_y + by + nb + 1u;
   for (uint32_t k = 0; k < count; k++) {
-   if (ps_src_ensure_rows(io, &srcs[k], paths[k], ry_beg, ry_end, ht, cbuf, raw_row_buf)) {
+   if (ps_src_ensure_rows(io, &srcs[k], paths[k], ring_h, ry_beg, ry_end, ht, cbuf, raw_row_buf)) {
     rc = R5_UHDR_ERR_IO; err_stage = 4u; err_idx = (by << 8) | k; goto cleanup;
    }
   }
@@ -2034,116 +2299,35 @@ int r5_pxshift_process(const r5_uhdr_io *io,
   for (uint32_t dr = 0; dr < nb; dr++) {
    if ((dr & 7u) == 0u && !u_alive(io)) { rc = R5_UHDR_CANCELED; goto cleanup; }
    uint32_t r_raw = eff_y + by + dr;
-   /* Frame 0 3-row pointers for clean bilinear motion-fallback */
-   const uint16_t *f0_m = srcs[0].ring + (size_t)((r_raw - 1u) % PS_RING_H) * i0->raw_w;
-   const uint16_t *f0_0 = srcs[0].ring + (size_t)(r_raw % PS_RING_H) * i0->raw_w;
-   const uint16_t *f0_p = srcs[0].ring + (size_t)((r_raw + 1u) % PS_RING_H) * i0->raw_w;
+   uint32_t pr = r_raw & 1u;
+   /* Pass 1: Demosaic Frame-0 bilinear once for this raw row (L2-resident, zero spills) */
+   const uint16_t *q0m = srcs[0].ring + (size_t)((r_raw - 1u) % ring_h) * i0->raw_w + (eff_x - 2u);
+   const uint16_t *q00 = srcs[0].ring + (size_t)(r_raw % ring_h) * i0->raw_w + (eff_x - 2u);
+   const uint16_t *q0p = srcs[0].ring + (size_t)((r_raw + 1u) % ring_h) * i0->raw_w + (eff_x - 2u);
+   ps_demosaic_f0_row(q0m, q00, q0p, base_w, pr, blk0, blk1, blk3, f0_g_arr, f0_rg_arr, f0_bg_arr);
 
-   for (uint32_t rs = 0; rs < factor; rs++) {
-    uint32_t band_row = full_fill + rs;
-    uint8_t *dy = my_f + (size_t)band_row * full_w;
-    uint8_t *db = mb_f + (size_t)band_row * full_w;
-    uint8_t *dr_out = mr_f + (size_t)band_row * full_w;
-
-    /* Pre-fetch ring row pointers for the 2 groups active on this rowstart parity `rs` */
-    uint32_t g_even = is16 ? (rs << 1) : 0u;
-    uint32_t g_odd  = is16 ? ((rs << 1) | 1u) : 0u;
-    const uint16_t *rp_e[4], *rp_o[4];
-    for (uint32_t rc_code = 0; rc_code < 4u; rc_code++) {
-     uint32_t ro = rc_code >> 1;
-     uint32_t r_idx = (r_raw - ro) % PS_RING_H;
-     rp_e[rc_code] = srcs[grp_shot[g_even][rc_code]].ring + (size_t)r_idx * i0->raw_w;
-     rp_o[rc_code] = srcs[grp_shot[g_odd ][rc_code]].ring + (size_t)r_idx * i0->raw_w;
-    }
-
-    for (uint32_t dx = 0; dx < base_w; dx++) {
-     uint32_t c_raw = eff_x + dx;
-     /* Frame-0 single-shot bilinear demosaic at (r_raw, c_raw - 1) [shot 0 has r_off=0, c_off=1] */
-     uint32_t c0 = c_raw - 1u;
-     uint32_t p_r = r_raw & 1u, p_c = c0 & 1u;
-     float f0_R, f0_G, f0_B;
-     if (!p_r && !p_c) {        /* R site */
-      f0_R = (float)f0_0[c0];
-      f0_G = 0.25f * ((float)f0_0[c0-1] + f0_0[c0+1] + f0_m[c0] + f0_p[c0]);
-      f0_B = 0.25f * ((float)f0_m[c0-1] + f0_m[c0+1] + f0_p[c0-1] + f0_p[c0+1]);
-     } else if (!p_r && p_c) {  /* Gr site */
-      f0_R = 0.5f * ((float)f0_0[c0-1] + f0_0[c0+1]);
-      f0_G = (float)f0_0[c0];
-      f0_B = 0.5f * ((float)f0_m[c0] + f0_p[c0]);
-     } else if (p_r && !p_c) {  /* Gb site */
-      f0_R = 0.5f * ((float)f0_m[c0] + f0_p[c0]);
-      f0_G = (float)f0_0[c0];
-      f0_B = 0.5f * ((float)f0_0[c0-1] + f0_0[c0+1]);
-     } else {                   /* B site */
-      f0_R = 0.25f * ((float)f0_m[c0-1] + f0_m[c0+1] + f0_p[c0-1] + f0_p[c0+1]);
-      f0_G = 0.25f * ((float)f0_0[c0-1] + f0_0[c0+1] + f0_m[c0] + f0_p[c0]);
-      f0_B = (float)f0_0[c0];
-     }
-     f0_R = (f0_R > blk[0]) ? (f0_R - blk[0]) : 0.0f;
-     f0_G = (f0_G > blk[1]) ? (f0_G - blk[1]) : 0.0f;
-     f0_B = (f0_B > blk[3]) ? (f0_B - blk[3]) : 0.0f;
-
-     for (uint32_t cs = 0; cs < factor; cs++) {
-      const uint16_t **rp = (cs == 0u) ? rp_e : rp_o;
-      float ch4[4];
-      for (uint32_t rc_code = 0; rc_code < 4u; rc_code++) {
-       uint32_t ro = rc_code >> 1, co = rc_code & 1u;
-       uint32_t sr = r_raw - ro, sc = c_raw - co;
-       uint32_t ch = ((sr & 1u) << 1) | (sc & 1u);
-       float v = (float)rp[rc_code][sc] - blk[ch];
-       ch4[ch] = (v > 0.0f) ? v : 0.0f;
-      }
-      float ps_R = ch4[0];
-      float ps_G = 0.5f * (ch4[1] + ch4[2]);
-      float ps_B = ch4[3];
-
-      /* Dual-factor co-sited motion detector:
-       *  1. |G1 - G2| / (G + 140): exact same sub-pixel measured by two exposures -> 0% false blur on static 240MP detail!
-       *  2. Color-difference & large-luma check vs Frame 0 bilinear: eliminates false-color combing stripes when handheld
-       *     while preserving neutral 1px Nyquist luminance micro-contrast on tripod! */
-      float gd = ch4[1] - ch4[2]; if (gd < 0.0f) gd = -gd;
-      float mrat = gd / (ps_G + 140.0f);
-      float mot  = smoothstepf(0.18f, 0.38f, mrat);
-      float cd_r = (ps_R - ps_G) - (f0_R - f0_G); if (cd_r < 0.0f) cd_r = -cd_r;
-      float cd_b = (ps_B - ps_G) - (f0_B - f0_G); if (cd_b < 0.0f) cd_b = -cd_b;
-      float cd_m = cd_r > cd_b ? cd_r : cd_b;
-      float crat = cd_m / (ps_G + f0_G + 220.0f);
-      float mot_c = smoothstepf(0.16f, 0.34f, crat);
-      if (mot_c > mot) mot = mot_c;
-      float dg0 = ps_G - f0_G; if (dg0 < 0.0f) dg0 = -dg0;
-      float lrat = dg0 / (ps_G + f0_G + 260.0f);
-      float mot_l = smoothstepf(0.38f, 0.65f, lrat);
-      if (mot_l > mot) mot = mot_l;
-      total_px++;
-      if (mot > 0.25f) motion_px++;
-      if (mot > 0.01f) {
-       ps_R += mot * (f0_R - ps_R);
-       ps_G += mot * (f0_G - ps_G);
-       ps_B += mot * (f0_B - ps_B);
-      }
-
-      float cr = ps_R * inv_rng * wr * exp_gain;
-      float cg = ps_G * inv_rng * wg * exp_gain;
-      float cb = ps_B * inv_rng * wb * exp_gain;
-      float R = M[0][0]*cr + M[0][1]*cg + M[0][2]*cb;
-      float G = M[1][0]*cr + M[1][1]*cg + M[1][2]*cb;
-      float B = M[2][0]*cr + M[2][1]*cg + M[2][2]*cb;
-      if (R < 0.0f) R = 0.0f; if (G < 0.0f) G = 0.0f; if (B < 0.0f) B = 0.0f;
-      /* Filmic soft highlight knee above 0.78 -> prevents harsh clipping */
-      if (R > 0.78f) R = 0.78f + 0.22f * ((R - 0.78f) / ((R - 0.78f) + 0.22f));
-      if (G > 0.78f) G = 0.78f + 0.22f * ((G - 0.78f) / ((G - 0.78f) + 0.22f));
-      if (B > 0.78f) B = 0.78f + 0.22f * ((B - 0.78f) / ((B - 0.78f) + 0.22f));
-
-      int sr8 = srgb_lut[clamp_i((int)(R * 4096.0f + 0.5f), 0, 4096)];
-      int sg8 = srgb_lut[clamp_i((int)(G * 4096.0f + 0.5f), 0, 4096)];
-      int sb8 = srgb_lut[clamp_i((int)(B * 4096.0f + 0.5f), 0, 4096)];
-      uint32_t ox = dx * factor + cs;
-      dy[ox]     = (uint8_t)clamp_i((( 77 * sr8 + 150 * sg8 +  29 * sb8 + 128) >> 8), 0, 255);
-      db[ox]     = (uint8_t)clamp_i((((-43 * sr8 -  85 * sg8 + 128 * sb8 + 128) >> 8) + 128), 0, 255);
-      dr_out[ox] = (uint8_t)clamp_i((((128 * sr8 - 107 * sg8 -  21 * sb8 + 128) >> 8) + 128), 0, 255);
-     }
-    }
+   /* Pass 2: Synthesize each Pixel-Shift group row independently (only 4 raw streams/pass -> zero spills!) */
+   uint32_t ng = is16 ? 4u : 1u;
+   uint32_t rc_0 = (pr << 1), rc_1 = (pr << 1) | 1u;
+   uint32_t rc_2 = ((pr ^ 1u) << 1), rc_3 = ((pr ^ 1u) << 1) | 1u;
+   uint32_t r_same = (r_raw - pr) % ring_h;
+   uint32_t r_flip = (r_raw - (pr ^ 1u)) % ring_h;
+   uint8_t *dy_base = my_f + (size_t)full_fill * full_w;
+   uint8_t *db_base = mb_f + (size_t)full_fill * full_w;
+   uint8_t *dr_base = mr_f + (size_t)full_fill * full_w;
+   for (uint32_t g = 0; g < ng; g++) {
+    uint32_t rs = is16 ? (g >> 1) : 0u;
+    uint32_t cs = is16 ? (g & 1u) : 0u;
+    size_t row_off = (size_t)rs * full_w + cs;
+    const uint16_t *p0 = srcs[grp_shot[g][rc_0]].ring + (size_t)r_same * i0->raw_w + eff_x;
+    const uint16_t *p1 = srcs[grp_shot[g][rc_1]].ring + (size_t)r_same * i0->raw_w + (eff_x - 1u);
+    const uint16_t *p2 = srcs[grp_shot[g][rc_2]].ring + (size_t)r_flip * i0->raw_w + eff_x;
+    const uint16_t *p3 = srcs[grp_shot[g][rc_3]].ring + (size_t)r_flip * i0->raw_w + (eff_x - 1u);
+    ps_synth_group_row(p0, p1, p2, p3, f0_g_arr, f0_rg_arr, f0_bg_arr,
+                       base_w, factor, blk, MS, srgb_lut,
+                       dy_base + row_off, db_base + row_off, dr_base + row_off, &motion_px);
    }
+   total_px += (uint64_t)base_w * factor * factor;
    /* Simultaneous 2x2 supersampled 61MP preview (for 16-shot) from the 2 freshly synthesized rows */
    if (want_prev) {
     const uint8_t *y0 = my_f + (size_t)full_fill * full_w, *y1 = y0 + full_w;
@@ -2222,6 +2406,7 @@ cleanup:
  if (mr_f) io->free(io->ctx, mr_f);
  if (mb_f) io->free(io->ctx, mb_f);
  if (my_f) io->free(io->ctx, my_f);
+ if (f0_buf) io->free(io->ctx, f0_buf);
  if (srgb_lut) io->free(io->ctx, srgb_lut);
  if (raw_row_buf) io->free(io->ctx, raw_row_buf);
  if (cbuf) io->free(io->ctx, cbuf);

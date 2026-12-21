@@ -694,6 +694,9 @@ static void *r5_uhdr_thread_main(void *arg) {
  uint32_t last_exp_seq = LOAD(&g_exp_seq);
  uint64_t last_exp_ms = 0;
  uint64_t last_stack_poll_ms = 0;
+ uint64_t last_media_probe_ms = now_ms_u(clk);
+ uint32_t ever_seen_slots = 0;
+ uint32_t recovered_slots = 0;
  int pending = 0;
  uint32_t boot_logged_mask = 0;
 
@@ -718,6 +721,34 @@ static void *r5_uhdr_thread_main(void *arg) {
 
   /* Poll CP live Spot Luminance + msaout WB telemetry whenever Spot Meter is enabled */
   r5_pro_spot_poll();
+
+  /* Auto-recover SD media after Auto Power Off sleep/wake or USB MSC unplug:
+   * Sony clears g_media[s] on unmount and does not always re-fire the media hook on resume. */
+  {
+   uint64_t pnow = now_ms_u(clk);
+   uint32_t m0 = LOAD(&g_media[0]), m1 = LOAD(&g_media[1]);
+   if (m0 & 0x100u) ever_seen_slots |= 1u;
+   if (m1 & 0x100u) ever_seen_slots |= 2u;
+   int need_fast = (!(m0 & 0x100u) && !(m1 & 0x100u)) ||
+                   (!(m0 & 0x100u) && (ever_seen_slots & 1u)) ||
+                   (!(m1 & 0x100u) && (ever_seen_slots & 2u));
+   uint64_t probe_iv = need_fast ? 2000u : 10000u;
+   if ((!(m0 & 0x100u) || !(m1 & 0x100u)) && pnow >= last_media_probe_ms + probe_iv) {
+    last_media_probe_ms = pnow;
+    for (unsigned s = 0; s < 2u; s++) {
+     if (LOAD(&g_media[s]) & 0x100u) continue;
+     char pdrv = (s == 0u) ? 'A' : 'B';
+     char pdname[12] = {0};
+     uint32_t pdnum = 0;
+     if (!find_newest_dcf_dir(pdrv, finfo, pdname, &pdnum)) {
+      STORE(&g_media[s], 0x100u | (uint32_t)pdrv);
+      ever_seen_slots |= (1u << s);
+      recovered_slots |= (1u << s);
+      hwm_valid[s] = 0;
+     }
+    }
+   }
+  }
 
   /* Baseline high-water mark for any ready/changed card slot so old photos are never reprocessed */
   for (unsigned s = 0; s < 2u; s++) {
@@ -747,14 +778,22 @@ static void *r5_uhdr_thread_main(void *arg) {
     r5_pro_media_ready(drv, pro_log_cb);
     hwm_valid[s] = 1;
     uint32_t dbit = (drv >= 'A' && drv <= 'Z') ? (1u << (drv - 'A')) : 0u;
+    int was_rec = (recovered_slots & (1u << s)) != 0u;
+    recovered_slots &= ~(1u << s);
     if (dbit && !(boot_logged_mask & dbit)) {
      uint32_t bv[6] = {
       LOAD(&g_mode), hwm_dir[s], hwm_file[s], LOAD(&g_badge_cnt),
       r5_stack_fstack_mode(), r5_stack_pxshift_mode()
      };
-     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_411", 0, 0, bv, 6)) {
+     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_412", 0, 0, bv, 6)) {
       boot_logged_mask |= dbit;
      }
+    } else if (dbit) {
+     uint32_t wv[6] = {
+      epoch, hwm_file[s], hwm_arw_file[s],
+      r5_stack_fstack_mode(), r5_stack_pxshift_mode(), r5_constraint_state_sig()
+     };
+     (void)hdr_log((unsigned)drv, fls, "WAKE_READY", 0, was_rec, wv, 6);
     }
    }
   }

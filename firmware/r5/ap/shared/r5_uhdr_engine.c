@@ -1221,10 +1221,9 @@ static void je_build_enc(const uint8_t bits[16], const uint8_t *vals, uint16_t c
   code <<= 1;
  }
 }
-static int bit_cat(int v) {
- int a = v < 0 ? -v : v, n = 0;
- while (a) { a >>= 1; n++; }
- return n;
+static inline int bit_cat(int v) {
+ unsigned a = (unsigned)(v < 0 ? -v : v);
+ return a ? (32 - __builtin_clz(a)) : 0;
 }
 
 static uint8_t *encode_gainmap_jpeg(const r5_uhdr_io *io, const uint8_t *gm,
@@ -2323,16 +2322,99 @@ static inline void sj_bits(sjenc *e, uint32_t code, int n) {
   if (b == 0xffu) sj_byte(e, 0x00u);
  }
 }
-static void sj_encode_8x8(sjenc *e, const float blk[64], const float inv_q[64], int *prev_dc,
-                          const uint16_t dc_c[256], const uint8_t dc_l[256],
-                          const uint16_t ac_c[256], const uint8_t ac_l[256]) {
- /* Fast AAN (Arai-Agui-Nakajima) 2D FDCT: 80 muls vs 1024 FMAs (>6x faster, exact orthonormal match!) */
+static void sj_init_aan_invq(const uint8_t qnat[64], float out[64]) {
  static const float aan_s[8] = {
   0.353553391f, 0.254897790f, 0.270598050f, 0.300672443f,
   0.353553391f, 0.449988112f, 0.653281482f, 1.281457724f
  };
- float tmp[64], coeff[64];
- int16_t zz[64];
+ for (int v = 0; v < 8; v++) {
+  for (int u = 0; u < 8; u++) {
+   out[v * 8 + u] = (aan_s[v] * aan_s[u]) / (float)qnat[v * 8 + u];
+  }
+ }
+}
+static void sj_encode_8x8(sjenc *e, const float blk[64], const float aan_inv_q[64], int *prev_dc,
+                          const uint16_t dc_c[256], const uint8_t dc_l[256],
+                          const uint16_t ac_c[256], const uint8_t ac_l[256]) {
+ /* Fast AAN 2D FDCT with pre-folded aan_s[v]*aan_s[u]/q[v,u] (128 fewer float muls/block)
+  * plus 4-wide NEON/SIMD column pass and 64-bit register Huffman emitter. */
+ float tmp[64];
+ int32_t qblk[64];
+#if defined(__clang__)
+ {
+  typedef float sj_f4 __attribute__((ext_vector_type(4)));
+  typedef int32_t sj_i4 __attribute__((ext_vector_type(4)));
+  const sj_f4 c_707 = (sj_f4)(0.707106781f);
+  const sj_f4 c_382 = (sj_f4)(0.382683433f);
+  const sj_f4 c_541 = (sj_f4)(0.541196100f);
+  const sj_f4 c_130 = (sj_f4)(1.306562965f);
+  const sj_f4 c_rnd = (sj_f4)(4096.5f);
+  const sj_i4 c_sub = (sj_i4)(4096);
+  for (int rb = 0; rb < 8; rb += 4) {
+   #define LDR4(c) ((sj_f4){ blk[(rb+0)*8+(c)], blk[(rb+1)*8+(c)], blk[(rb+2)*8+(c)], blk[(rb+3)*8+(c)] })
+   #define STR4(c, vf) do { \
+    sj_f4 _v = (vf); \
+    tmp[(rb+0)*8+(c)] = _v[0]; tmp[(rb+1)*8+(c)] = _v[1]; \
+    tmp[(rb+2)*8+(c)] = _v[2]; tmp[(rb+3)*8+(c)] = _v[3]; \
+   } while (0)
+   sj_f4 i0 = LDR4(0), i1 = LDR4(1), i2 = LDR4(2), i3 = LDR4(3);
+   sj_f4 i4 = LDR4(4), i5 = LDR4(5), i6 = LDR4(6), i7 = LDR4(7);
+   sj_f4 t0 = i0 + i7, t7 = i0 - i7;
+   sj_f4 t1 = i1 + i6, t6 = i1 - i6;
+   sj_f4 t2 = i2 + i5, t5 = i2 - i5;
+   sj_f4 t3 = i3 + i4, t4 = i3 - i4;
+   sj_f4 t10 = t0 + t3, t13 = t0 - t3, t11 = t1 + t2, t12 = t1 - t2;
+   STR4(0, t10 + t11);
+   STR4(4, t10 - t11);
+   sj_f4 z1 = (t12 + t13) * c_707;
+   STR4(2, t13 + z1);
+   STR4(6, t13 - z1);
+   t10 = t4 + t5; t11 = t5 + t6; t12 = t6 + t7;
+   sj_f4 z5 = (t10 - t12) * c_382;
+   sj_f4 z2 = c_541 * t10 + z5;
+   sj_f4 z4 = c_130 * t12 + z5;
+   sj_f4 z3 = t11 * c_707;
+   sj_f4 z11 = t7 + z3, z13 = t7 - z3;
+   STR4(5, z13 + z2);
+   STR4(3, z13 - z2);
+   STR4(1, z11 + z4);
+   STR4(7, z11 - z4);
+   #undef STR4
+   #undef LDR4
+  }
+  for (int h = 0; h < 8; h += 4) {
+   #define LD4(arr, r) ((sj_f4){ (arr)[(r)*8+h], (arr)[(r)*8+h+1], (arr)[(r)*8+h+2], (arr)[(r)*8+h+3] })
+   #define STQ4(r, vf) do { \
+    sj_i4 _qi = __builtin_convertvector((vf) * LD4(aan_inv_q, r) + c_rnd, sj_i4) - c_sub; \
+    qblk[(r)*8+h] = _qi[0]; qblk[(r)*8+h+1] = _qi[1]; qblk[(r)*8+h+2] = _qi[2]; qblk[(r)*8+h+3] = _qi[3]; \
+   } while (0)
+   sj_f4 d0 = LD4(tmp, 0), d1 = LD4(tmp, 1), d2 = LD4(tmp, 2), d3 = LD4(tmp, 3);
+   sj_f4 d4 = LD4(tmp, 4), d5 = LD4(tmp, 5), d6 = LD4(tmp, 6), d7 = LD4(tmp, 7);
+   sj_f4 t0 = d0 + d7, t7 = d0 - d7;
+   sj_f4 t1 = d1 + d6, t6 = d1 - d6;
+   sj_f4 t2 = d2 + d5, t5 = d2 - d5;
+   sj_f4 t3 = d3 + d4, t4 = d3 - d4;
+   sj_f4 t10 = t0 + t3, t13 = t0 - t3, t11 = t1 + t2, t12 = t1 - t2;
+   STQ4(0, t10 + t11);
+   STQ4(4, t10 - t11);
+   sj_f4 z1 = (t12 + t13) * c_707;
+   STQ4(2, t13 + z1);
+   STQ4(6, t13 - z1);
+   t10 = t4 + t5; t11 = t5 + t6; t12 = t6 + t7;
+   sj_f4 z5 = (t10 - t12) * c_382;
+   sj_f4 z2 = c_541 * t10 + z5;
+   sj_f4 z4 = c_130 * t12 + z5;
+   sj_f4 z3 = t11 * c_707;
+   sj_f4 z11 = t7 + z3, z13 = t7 - z3;
+   STQ4(5, z13 + z2);
+   STQ4(3, z13 - z2);
+   STQ4(1, z11 + z4);
+   STQ4(7, z11 - z4);
+   #undef STQ4
+   #undef LD4
+  }
+ }
+#else
  for (int r = 0; r < 8; r++) {
   const float *in = blk + r * 8;
   float *o = tmp + r * 8;
@@ -2341,21 +2423,21 @@ static void sj_encode_8x8(sjenc *e, const float blk[64], const float inv_q[64], 
   float t2 = in[2] + in[5], t5 = in[2] - in[5];
   float t3 = in[3] + in[4], t4 = in[3] - in[4];
   float t10 = t0 + t3, t13 = t0 - t3, t11 = t1 + t2, t12 = t1 - t2;
-  o[0] = (t10 + t11) * aan_s[0];
-  o[4] = (t10 - t11) * aan_s[4];
+  o[0] = t10 + t11;
+  o[4] = t10 - t11;
   float z1 = (t12 + t13) * 0.707106781f;
-  o[2] = (t13 + z1) * aan_s[2];
-  o[6] = (t13 - z1) * aan_s[6];
+  o[2] = t13 + z1;
+  o[6] = t13 - z1;
   t10 = t4 + t5; t11 = t5 + t6; t12 = t6 + t7;
   float z5 = (t10 - t12) * 0.382683433f;
   float z2 = 0.541196100f * t10 + z5;
   float z4 = 1.306562965f * t12 + z5;
   float z3 = t11 * 0.707106781f;
   float z11 = t7 + z3, z13 = t7 - z3;
-  o[5] = (z13 + z2) * aan_s[5];
-  o[3] = (z13 - z2) * aan_s[3];
-  o[1] = (z11 + z4) * aan_s[1];
-  o[7] = (z11 - z4) * aan_s[7];
+  o[5] = z13 + z2;
+  o[3] = z13 - z2;
+  o[1] = z11 + z4;
+  o[7] = z11 - z4;
  }
  for (int u = 0; u < 8; u++) {
   float d0 = tmp[0*8+u], d1 = tmp[1*8+u], d2 = tmp[2*8+u], d3 = tmp[3*8+u];
@@ -2365,49 +2447,94 @@ static void sj_encode_8x8(sjenc *e, const float blk[64], const float inv_q[64], 
   float t2 = d2 + d5, t5 = d2 - d5;
   float t3 = d3 + d4, t4 = d3 - d4;
   float t10 = t0 + t3, t13 = t0 - t3, t11 = t1 + t2, t12 = t1 - t2;
-  coeff[0*8+u] = (t10 + t11) * aan_s[0] * inv_q[0*8+u];
-  coeff[4*8+u] = (t10 - t11) * aan_s[4] * inv_q[4*8+u];
+  qblk[0*8+u] = (int)((t10 + t11) * aan_inv_q[0*8+u] + 4096.5f) - 4096;
+  qblk[4*8+u] = (int)((t10 - t11) * aan_inv_q[4*8+u] + 4096.5f) - 4096;
   float z1 = (t12 + t13) * 0.707106781f;
-  coeff[2*8+u] = (t13 + z1) * aan_s[2] * inv_q[2*8+u];
-  coeff[6*8+u] = (t13 - z1) * aan_s[6] * inv_q[6*8+u];
+  qblk[2*8+u] = (int)((t13 + z1) * aan_inv_q[2*8+u] + 4096.5f) - 4096;
+  qblk[6*8+u] = (int)((t13 - z1) * aan_inv_q[6*8+u] + 4096.5f) - 4096;
   t10 = t4 + t5; t11 = t5 + t6; t12 = t6 + t7;
   float z5 = (t10 - t12) * 0.382683433f;
   float z2 = 0.541196100f * t10 + z5;
   float z4 = 1.306562965f * t12 + z5;
   float z3 = t11 * 0.707106781f;
   float z11 = t7 + z3, z13 = t7 - z3;
-  coeff[5*8+u] = (z13 + z2) * aan_s[5] * inv_q[5*8+u];
-  coeff[3*8+u] = (z13 - z2) * aan_s[3] * inv_q[3*8+u];
-  coeff[1*8+u] = (z11 + z4) * aan_s[1] * inv_q[1*8+u];
-  coeff[7*8+u] = (z11 - z4) * aan_s[7] * inv_q[7*8+u];
+  qblk[5*8+u] = (int)((z13 + z2) * aan_inv_q[5*8+u] + 4096.5f) - 4096;
+  qblk[3*8+u] = (int)((z13 - z2) * aan_inv_q[3*8+u] + 4096.5f) - 4096;
+  qblk[1*8+u] = (int)((z11 + z4) * aan_inv_q[1*8+u] + 4096.5f) - 4096;
+  qblk[7*8+u] = (int)((z11 - z4) * aan_inv_q[7*8+u] + 4096.5f) - 4096;
  }
+#endif
+ int16_t zz[64];
+ int last = 0;
  for (int k = 0; k < 64; k++) {
-  float qf = coeff[zigzag[k]];
-  zz[k] = (int16_t)(qf >= 0.0f ? (qf + 0.5f) : (qf - 0.5f));
+  int16_t qv = (int16_t)qblk[zigzag[k]];
+  zz[k] = qv;
+  if (qv) last = k;
  }
+
+ /* Ensure >= 1024 B contiguous headroom so the whole 8x8 block writes straight into e->buf */
+ if (e->pos + 1024u > e->cap) sj_flush(e);
+ uint64_t bb = (uint64_t)e->bbuf;
+ int bc = e->bcnt;
+ uint8_t *op = e->buf + e->pos;
+
+ #define SJ_EMIT_FAST(code_u, nbits) do { \
+  int _n = (nbits); \
+  bb = (bb << _n) | ((uint64_t)(code_u) & ((1ULL << _n) - 1ULL)); \
+  bc += _n; \
+  if (__builtin_expect(bc >= 32, 0)) { \
+   bc -= 32; \
+   uint32_t _w = (uint32_t)(bb >> bc); \
+   if (__builtin_expect((((~_w) - 0x01010101u) & _w & 0x80808080u) == 0u, 1)) { \
+    op[0] = (uint8_t)(_w >> 24); op[1] = (uint8_t)(_w >> 16); \
+    op[2] = (uint8_t)(_w >> 8);  op[3] = (uint8_t)_w; \
+    op += 4; \
+   } else { \
+    for (int _sh = 24; _sh >= 0; _sh -= 8) { \
+     uint8_t _b = (uint8_t)(_w >> _sh); \
+     *op++ = _b; \
+     if (_b == 0xffu) *op++ = 0x00u; \
+    } \
+   } \
+  } \
+ } while (0)
+
  int old_prev = *prev_dc, dc = zz[0], diff = dc - old_prev;
  int cat = bit_cat(diff);
  if (cat > 11) { diff = (diff < 0) ? -2047 : 2047; cat = 11; }
  *prev_dc = old_prev + diff;
- sj_bits(e, dc_c[cat], dc_l[cat]);
- if (cat) sj_bits(e, (uint32_t)(diff < 0 ? (diff + (1 << cat) - 1) : diff), cat);
- int last = 63;
- while (last > 0 && zz[last] == 0) last--;
+ if (cat) {
+  uint32_t dbits = (uint32_t)(diff < 0 ? (diff + (1 << cat) - 1) : diff);
+  SJ_EMIT_FAST(((uint32_t)dc_c[cat] << cat) | dbits, dc_l[cat] + cat);
+ } else {
+  SJ_EMIT_FAST(dc_c[0], dc_l[0]);
+ }
  int zr = 0;
  for (int k = 1; k <= last; k++) {
   int val = zz[k];
   if (!val) { zr++; }
   else {
-   while (zr >= 16) { sj_bits(e, ac_c[0xf0], ac_l[0xf0]); zr -= 16; }
+   while (zr >= 16) { SJ_EMIT_FAST(ac_c[0xf0], ac_l[0xf0]); zr -= 16; }
    int ac = bit_cat(val);
    if (ac > 10) { val = (val < 0) ? -1023 : 1023; ac = 10; }
    uint8_t sym = (uint8_t)((zr << 4) | ac);
-   sj_bits(e, ac_c[sym], ac_l[sym]);
-   sj_bits(e, (uint32_t)(val < 0 ? (val + (1 << ac) - 1) : val), ac);
+   uint32_t vbits = (uint32_t)(val < 0 ? (val + (1 << ac) - 1) : val);
+   SJ_EMIT_FAST(((uint32_t)ac_c[sym] << ac) | vbits, ac_l[sym] + ac);
    zr = 0;
   }
  }
- if (last < 63) sj_bits(e, ac_c[0x00], ac_l[0x00]);
+ if (last < 63) SJ_EMIT_FAST(ac_c[0x00], ac_l[0x00]);
+ #undef SJ_EMIT_FAST
+
+ while (bc >= 8) {
+  bc -= 8;
+  uint8_t b = (uint8_t)(bb >> bc);
+  *op++ = b;
+  if (b == 0xffu) *op++ = 0x00u;
+ }
+ e->bbuf = bc ? (uint32_t)(bb & ((1ULL << bc) - 1ULL)) : 0u;
+ e->bcnt = bc;
+ e->pos = (uint32_t)(op - e->buf);
 }
 
 /* Emit one row of co-sited half-size bilinear 14-bit RAW into tone-mapped YCbCr strip & HDR Q11 grid */
@@ -2700,7 +2827,7 @@ int r5_uhdr_process_hdr15(const r5_uhdr_io *io,
  je_build_enc(dc_bits, dc_vals, y_dc_c, y_dc_l); je_build_enc(ac_bits, ac_vals, y_ac_c, y_ac_l);
  je_build_enc(dc_c_bits, dc_c_vals, c_dc_c, c_dc_l); je_build_enc(ac_c_bits, ac_c_vals, c_ac_c, c_ac_l);
  float inv_qy[64], inv_qc[64];
- for (int i = 0; i < 64; i++) { inv_qy[i] = 1.0f / (float)q94_y_nat[i]; inv_qc[i] = 1.0f / (float)q94_c_nat[i]; }
+ sj_init_aan_invq(q94_y_nat, inv_qy); sj_init_aan_invq(q94_c_nat, inv_qc);
 
  int prev_dc[3] = {0, 0, 0};
  uint32_t mcu_fill = 0, have_prev = 0;
@@ -3709,7 +3836,7 @@ int r5_uhdr_mexp_blend(const r5_uhdr_io *io,
  je_build_enc(dc_bits, dc_vals, y_dc_c, y_dc_l); je_build_enc(ac_bits, ac_vals, y_ac_c, y_ac_l);
  je_build_enc(dc_c_bits, dc_c_vals, c_dc_c, c_dc_l); je_build_enc(ac_c_bits, ac_c_vals, c_ac_c, c_ac_l);
  float inv_qy[64], inv_qc[64];
- for (int i = 0; i < 64; i++) { inv_qy[i] = 1.0f / (float)q94_y_nat[i]; inv_qc[i] = 1.0f / (float)q94_c_nat[i]; }
+ sj_init_aan_invq(q94_y_nat, inv_qy); sj_init_aan_invq(q94_c_nat, inv_qc);
 
  int prev_dc[3] = {0, 0, 0};
  uint32_t mcu_fill = 0, out_rows = 0;
