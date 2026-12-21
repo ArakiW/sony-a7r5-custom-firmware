@@ -54,3 +54,4 @@ publication/colorlab-*/
 
 !lenswb/*.BIN
 !lenswb/**/*.BIN
+!dcal/*.BIN
