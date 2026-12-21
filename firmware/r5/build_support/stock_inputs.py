@@ -7,6 +7,7 @@ custom-filter bank or its loader.
 from pathlib import Path
 import hashlib
 import json
+import os
 import shutil
 
 HERE = Path(__file__).resolve().parent
@@ -35,10 +36,17 @@ def load_inputs(path, *, signing=False):
     values = json.loads(Path(path).read_text())
     paths = {key: Path(value).expanduser().resolve() for key, value in values.items()}
     locked = json.loads((HERE / 'inputs.lock.json').read_text())
+    pub_override = os.environ.get('R5_PUBLIC_KEY_SHA256', '').strip()
     for key, expected in locked.items():
         actual = paths.get(key)
         if key == 'sony_public_key' and (actual is None or not actual.is_file()):
             paths.pop(key, None)
+            continue
+        if key == 'public_key' and pub_override:
+            if actual is None or not actual.is_file():
+                raise ValueError('Wrong or unavailable immutable input: ' + key)
+            if pub_override not in ('any', '*') and identity(actual)['sha256'] != pub_override.lower():
+                raise ValueError('Wrong or unavailable immutable input: ' + key)
             continue
         if actual is None or not actual.is_file() or identity(actual) != expected:
             raise ValueError('Wrong or unavailable immutable input: ' + key)

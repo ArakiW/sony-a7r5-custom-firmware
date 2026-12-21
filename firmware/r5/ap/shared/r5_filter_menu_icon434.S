@@ -8,6 +8,18 @@
 r5_filter_menu_icon_query434:
  cmp w1, #0x635
  b.eq 2f
+ cmp w1, #0x63b
+ b.eq 2f
+ cmp w1, #0x63c
+ b.eq 2f
+ cmp w1, #0x63d
+ b.eq 2f
+ cmp w1, #0x63e
+ b.eq 2f
+ cmp w1, #0x63f
+ b.eq 2f
+ cmp w1, #0x640
+ b.eq 2f
  cmp w1, #0x636
  b.ne 1f
  movz w0, #0x48eb

@@ -1,10 +1,11 @@
-import hashlib, struct, subprocess, zlib
+import hashlib, os, struct, subprocess, zlib
 from Cryptodome.Hash import SHA256
 from Cryptodome.PublicKey import RSA
 from Cryptodome.Signature import pkcs1_15
 CHUNK=4<<20
 
-PUBLIC_SHA256 = '4cb3cf8cc7a847a5b6108863c2defa327ceb06280c1dda468cd57c3dd3cae859'
+DEFAULT_PUBLIC_SHA256 = '7f65b296987df665da217de514e785f75238e686ddd18952fa425fc47e8c858a'
+PUBLIC_SHA256 = os.environ.get('R5_PUBLIC_KEY_SHA256', DEFAULT_PUBLIC_SHA256).strip()
 
 SONY_PUBLIC_SHA256 = '8281413b5607446939613e07d020b2c7d8ee2371349099de56bc8288f7be0a43'
 

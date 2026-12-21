@@ -18,9 +18,10 @@ RATIOS = ('1.618:1', '2.39:1', '5:4', '1.85:1')
 TEXT_IDS = tuple(range(0x0200AB4C, 0x0200AB50))
 IMAGE_IDS = tuple(range(0x02001E90, 0x02001E98))
 PLAYBACK_IDS = tuple(range(0x02001E9C, 0x02001E9F))
+UHDR_PLAYBACK_IDS = (0x02001E9F,)
 MEGAPIXEL_IDS = tuple(range(0x02001E8D, 0x02001E90))
 MENU_IMAGE_IDS = tuple(range(0x02001E80, 0x02001E84))
-ALL_IMAGE_IDS = IMAGE_IDS + PLAYBACK_IDS + MEGAPIXEL_IDS + MENU_IMAGE_IDS
+ALL_IMAGE_IDS = IMAGE_IDS + PLAYBACK_IDS + UHDR_PLAYBACK_IDS + MEGAPIXEL_IDS + MENU_IMAGE_IDS
 LENGTHS = tuple(range(3, 17)) + (32, 64)
 
 
@@ -207,12 +208,74 @@ def badge(label, selected, orientation='23'):
     return reference_style.icon_pixels(label, selected, str(orientation))
 
 
+def uhdr_playback_pixels(orientation='23'):
+    """54x34 (stride 64) RGBA4444 playback badge matching Sony native HLG (0x02001df4)."""
+    w, h, stride = 54, 34, 64
+    glyphs = {
+        'U': (
+            "###....###", "###....###", "###....###", "###....###", "###....###",
+            "###....###", "###....###", "###....###", "###....###", "###....###",
+            "###....###", "###....###", "###....###", "###....###", "###....###",
+            "###....###", "####..####", ".########.", "..######..", "...####...",
+        ),
+        'H': (
+            "###....###", "###....###", "###....###", "###....###", "###....###",
+            "###....###", "###....###", "###....###", "##########", "##########",
+            "##########", "###....###", "###....###", "###....###", "###....###",
+            "###....###", "###....###", "###....###", "###....###", "###....###",
+        ),
+        'D': (
+            "#######...", "########..", "#########.", "###...####", "###....###",
+            "###....###", "###....###", "###....###", "###....###", "###....###",
+            "###....###", "###....###", "###....###", "###....###", "###....###",
+            "###....###", "###...####", "#########.", "########..", "#######...",
+        ),
+        'R': (
+            "########..", "#########.", "##########", "###....###", "###....###",
+            "###....###", "###....###", "###....###", "##########", "#########.",
+            "########..", "###..###..", "###...###.", "###...###.", "###....###",
+            "###....###", "###....###", "###....###", "###....###", "###....###",
+        ),
+    }
+    fg = [[0] * w for _ in range(h)]
+    for idx, ch in enumerate('UHDR'):
+        gx = 2 + idx * 13
+        for dy, row in enumerate(glyphs[ch]):
+            for dx, c in enumerate(row):
+                if c == '#':
+                    fg[7 + dy][gx + dx] = 1
+    fill_col = 0xEEEF if str(orientation) == '23' else 0xDDDF
+    buf = [0] * (stride * h)
+    for y in range(h):
+        for x in range(w):
+            if fg[y][x]:
+                buf[y * stride + x] = fill_col
+            else:
+                d2 = 99
+                for dy in range(-2, 3):
+                    ny = y + dy
+                    if 0 <= ny < h:
+                        frow = fg[ny]
+                        for dx in range(-2, 3):
+                            nx = x + dx
+                            if 0 <= nx < w and frow[nx]:
+                                v = dx * dx + dy * dy
+                                if v < d2:
+                                    d2 = v
+                if d2 <= 2:
+                    buf[y * stride + x] = 0x000F
+                elif d2 <= 5:
+                    buf[y * stride + x] = 0x0007
+    return struct.pack(f'<{stride * h}H', *buf)
+
+
 def image_specs(orientation):
     orientation=str(orientation)
     entries=[(rid, RATIOS[i%4], i>=4, 70, 60,
               badge(RATIOS[i%4], i>=4, "23")) for i,rid in enumerate(IMAGE_IDS)]
     entries += [(rid,label,None,47,32,reference_style.current_playback_pixels(label,"32" if label == "1.85:1" else "23"))
                 for rid,label in zip(PLAYBACK_IDS,reference_style.CURRENT_PLAYBACK_LABELS)]
+    entries += [(UHDR_PLAYBACK_IDS[0], 'UHDR', None, 54, 34, uhdr_playback_pixels(orientation))]
     entries += [(rid,label,None,48,32,reference_style.megapixel_pixels(label,orientation))
                 for rid,label in zip(MEGAPIXEL_IDS,reference_style.MEGAPIXEL_LABELS)]
     entries += [(rid,label,None,76,40,reference_style.menu_pixels(label,"23"))

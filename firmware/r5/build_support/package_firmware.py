@@ -27,6 +27,7 @@ def main():
     for name in ('inputs', 'build', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--reference-dat', type=Path, help='Regenerate and compare every output byte to an existing read-only DAT')
+    parser.add_argument('--version', default='4.80', help='Target FDAT version string (e.g. 4.48)')
     args = parser.parse_args()
     assert __debug__, 'Do not run with python -O'
     check()
@@ -113,11 +114,11 @@ def main():
     package.ROOT = out / 'work'
     package.OUT = out
     package.TAR = overlay
-    package.VERSION = '4.80'
+    package.VERSION = args.version
     package.TAG = '472'
     package.NAME = 'BODYDATA.DAT'
     package.REFERENCE_DAT = args.reference_dat.expanduser().resolve() if args.reference_dat else None
-    package.components = lambda: dict(upstream_commit='086df3b1e33dfa0206553ac2bb003535c58ddb80', components=report['components'])
+    package.components = lambda: dict(upstream_commit='hearts-ace-4.80+arakiw-pro-suite-v411', components=report['components'])
     original_digest = package.digest_file
     package.digest_file = lambda path: archive_sha if path is overlay else original_digest(path)
     package.build_package()
@@ -135,7 +136,7 @@ def main():
         device_acceptance_tested=False)
     save(out / 'verification.json', receipt)
     check()
-    print(json.dumps(dict(passed=True, version='4.80', output_sha256=receipt['output_sha256'],
+    print(json.dumps(dict(passed=True, version=args.version, output_sha256=receipt['output_sha256'],
         all_plaintext_verified=True, camera_io=False), ensure_ascii=False))
 
 

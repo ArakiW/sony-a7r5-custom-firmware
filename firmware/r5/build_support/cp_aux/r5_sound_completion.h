@@ -10,6 +10,7 @@ struct r5ss_completion {
  r5ss_u32 observed;
 };
 struct r5ss_completion *r5ss_cp_completion_state(void);
+struct r5ss_completion *r5ss_cp_focus_completion_state(void);
 r5ss_u32 r5ss_cp_completion_hook(void *,r5ss_u32);
 r5ss_u32 r5ss_cp_completion_original(void *,r5ss_u32);
 #endif

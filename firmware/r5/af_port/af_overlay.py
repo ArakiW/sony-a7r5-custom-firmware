@@ -122,24 +122,26 @@ def patch_ap_af(current_ap: bytes, stock_ap: bytes, donor_appFw: bytes):
             'after': after.hex(),
         })
 
-    # 1. Place relocated 172 B 0x4176 6-category sender into seg 8 (0x08f20000 RX) at 0x08f24000
-    sender_code = _relocate_ap_auto_sender(full_ap, AP_AUTO_SENDER_VA)
-    put_patch('ap_auto_sender', AP_AUTO_SENDER_OFF, sender_code, expected_before=bytes(TB_AUTO_SENDER_SIZE))
-
-    # Extend seg 8 (p_vaddr == 0x08f20000, p_offset == 0x5d00000) filesz & memsz to cover 0x08f240ac
+    # 1. Locate seg 8 (p_vaddr == 0x08f20000) dynamically (independent of main RX CAPACITY),
+    #    place relocated 172 B 0x4176 6-category sender at 0x08f24000, and extend filesz & memsz.
     e_phoff = struct.unpack_from('<Q', candidate, 32)[0]
     e_phentsize, e_phnum = struct.unpack_from('<HH', candidate, 54)
     wfm_ph_off = None
+    wfm_seg_off = None
     for idx in range(e_phnum):
         ph_at = e_phoff + idx * e_phentsize
         p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz = struct.unpack_from('<IIQQQQQ', candidate, ph_at)
-        if p_type == 1 and p_vaddr == AP_WFM_SEG_VA and p_offset == AP_WFM_SEG_OFF:
+        if p_type == 1 and p_vaddr == AP_WFM_SEG_VA:
             if p_filesz > (AP_AUTO_SENDER_VA - AP_WFM_SEG_VA):
                 raise ValueError(f'seg 8 filesz {p_filesz:#x} overlaps AP_AUTO_SENDER_VA')
             wfm_ph_off = ph_at
+            wfm_seg_off = p_offset
             break
-    if wfm_ph_off is None:
+    if wfm_ph_off is None or wfm_seg_off is None:
         raise ValueError('Failed to locate 0x08f20000 RX PT_LOAD segment in appFw.so')
+    auto_sender_off = wfm_seg_off + (AP_AUTO_SENDER_VA - AP_WFM_SEG_VA)
+    sender_code = _relocate_ap_auto_sender(full_ap, AP_AUTO_SENDER_VA)
+    put_patch('ap_auto_sender', auto_sender_off, sender_code, expected_before=bytes(TB_AUTO_SENDER_SIZE))
     new_seg_sz = (AP_AUTO_SENDER_VA - AP_WFM_SEG_VA) + TB_AUTO_SENDER_SIZE
     put_patch('ap_auto_sender_phdr', wfm_ph_off + 32, struct.pack('<QQ', new_seg_sz, new_seg_sz))
 

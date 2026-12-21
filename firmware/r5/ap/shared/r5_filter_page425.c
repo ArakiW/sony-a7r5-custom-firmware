@@ -3,6 +3,9 @@
 #include "r5_filter_menu423.h"
 #include "r5_sound_menu437.h"
 #include "r5_lenswb.h"
+#include "r5_uhdr_runtime.h"
+#include "r5_pro_tools.h"
+#include "r5_stack_runtime.h"
 #include <stdint.h>
 #include <stddef.h>
 extern char r5_filter_page_anchor[];
@@ -294,13 +297,50 @@ static uint64_t sound_menu_event(uint64_t controller,uint64_t message,uint64_t c
   uintptr_t presenter=sound_parent_presenter(controller,scene,table,update);
   if(presenter){
    unsigned dirty=0;
-   if((id==R5SOUND_MENU_ID||id==R5SOUND_VOLUME_MENU_ID)&&r5sound_menu_gui_changed()){
+   if((id==R5SOUND_MENU_ID||id==R5SOUND_VOLUME_MENU_ID||id==R5FOCUS_MENU_ID||id==R5FOCUS_VOLUME_MENU_ID)&&r5sound_menu_gui_changed()){
     ((F2)A(0x1bdfb0c))(controller,R5SOUND_MENU_ID);
     ((F2)A(0x1bdfb0c))(controller,R5SOUND_VOLUME_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5FOCUS_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5FOCUS_VOLUME_MENU_ID);
     dirty=1;
    }
    if(r5_lenswb_menu_gui_changed()){
     ((F2)A(0x1bdfb0c))(controller,R5_LENSWB_MENU_ID);
+    dirty=1;
+   }
+   if(r5_uhdr_menu_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_UHDR_MENU_ID);
+    dirty=1;
+   }
+   if(r5_pro_rf_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_RF_MENU_ID);
+    dirty=1;
+   }
+   if(r5_pro_spot_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_SPOT_MENU_ID);
+    dirty=1;
+   }
+   if(r5_pro_mexp_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_MEXP_MENU_ID);
+    dirty=1;
+   }
+   if(r5_stack_fstack_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_FSTACK_MENU_ID);
+    dirty=1;
+   }
+   if(r5_stack_pxshift_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_PXSHIFT_MENU_ID);
+    dirty=1;
+   }
+   static unsigned last_constraint_sig;
+   unsigned csig = r5_constraint_state_sig() | 0x80000000u;
+   if(csig != last_constraint_sig){
+    last_constraint_sig = csig;
+    ((F2)A(0x1bdfb0c))(controller,R5_UHDR_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5_RF_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5_MEXP_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5_FSTACK_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5_PXSHIFT_MENU_ID);
     dirty=1;
    }
    if(dirty)((F2)A(update))(presenter,1);

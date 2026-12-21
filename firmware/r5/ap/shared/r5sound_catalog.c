@@ -85,29 +85,34 @@ int r5sound_catalog_audio(const r5sound_storage*s,const r5sound_entry*e,unsigned
  char path[76];r5sound_blob_name(e->sha,path);
  return s->audio(s->ctx,path,e->sha,e->bytes,volume,p,cap,n)?R5SOUND_IO:0;
 }
-int r5sound_selection_load(const r5sound_storage*s,const r5sound_catalog*c,unsigned*out){
+static int sel_load(const r5sound_storage*s,const r5sound_catalog*c,const char*file,const char*magic,unsigned*out){
  uint8_t p[48];size_t n=0;if(!s||!s->read||!c||!out)return R5SOUND_BAD;
- *out=0;int rc=s->read(s->ctx,"R5SOUND.SEL",p,sizeof p,&n);if(rc==1)return 0;
- if(rc||n!=48||memcmp(p,"R5SNDSEL",8)||catalog_get(p+8)!=1||catalog_get(p+44)!=ss_crc32(p,44))return R5SOUND_BAD;
+ *out=0;int rc=s->read(s->ctx,file,p,sizeof p,&n);if(rc==1)return 0;
+ if(rc||n!=48||memcmp(p,magic,8)||catalog_get(p+8)!=1||catalog_get(p+44)!=ss_crc32(p,44))return R5SOUND_BAD;
  for(unsigned i=0;i<c->count;i++)if(!memcmp(p+12,c->entries[i].sha,32)){*out=i+1;break;}
  return 0;
 }
-int r5sound_selection_save(const r5sound_storage*s,const r5sound_catalog*c,unsigned index){
+static int sel_save(const r5sound_storage*s,const r5sound_catalog*c,const char*file,const char*magic,unsigned index){
  if(!s||!s->write_atomic||!c||index>c->count)return R5SOUND_BAD;
- uint8_t p[48]={0};memcpy(p,"R5SNDSEL",8);catalog_put(p+8,1);if(index)memcpy(p+12,c->entries[index-1].sha,32);catalog_put(p+44,ss_crc32(p,44));
- return s->write_atomic(s->ctx,"R5SOUND.SEL",p,sizeof p)?R5SOUND_IO:0;
+ uint8_t p[48]={0};memcpy(p,magic,8);catalog_put(p+8,1);if(index)memcpy(p+12,c->entries[index-1].sha,32);catalog_put(p+44,ss_crc32(p,44));
+ return s->write_atomic(s->ctx,file,p,sizeof p)?R5SOUND_IO:0;
 }
-
-/* One shutter slot. Like M4 the independent volume is a checksummed sidecar;
- * R5 reuses the existing worker's verified atomic-file transaction. */
-int r5sound_volume_load(const r5sound_storage*s,unsigned*out){
+static int vol_load(const r5sound_storage*s,const char*file,const char*magic,unsigned*out){
  uint8_t p[20];size_t n=0;if(!s||!s->read||!out)return R5SOUND_BAD;
- *out=5;int rc=s->read(s->ctx,"R5SOUND.VOL",p,sizeof p,&n);if(rc==1)return 0;
- if(rc||n!=20||memcmp(p,"R5SNDVOL",8)||catalog_get(p+8)!=1||catalog_get(p+12)<1||catalog_get(p+12)>10||catalog_get(p+16)!=ss_crc32(p,16))return R5SOUND_BAD;
+ *out=5;int rc=s->read(s->ctx,file,p,sizeof p,&n);if(rc==1)return 0;
+ if(rc||n!=20||memcmp(p,magic,8)||catalog_get(p+8)!=1||catalog_get(p+12)<1||catalog_get(p+12)>10||catalog_get(p+16)!=ss_crc32(p,16))return R5SOUND_BAD;
  *out=catalog_get(p+12);return 0;
 }
-int r5sound_volume_save(const r5sound_storage*s,unsigned step){
+static int vol_save(const r5sound_storage*s,const char*file,const char*magic,unsigned step){
  if(!s||!s->write_atomic||step<1||step>10)return R5SOUND_BAD;
- uint8_t p[20];memcpy(p,"R5SNDVOL",8);catalog_put(p+8,1);catalog_put(p+12,step);catalog_put(p+16,ss_crc32(p,16));
- return s->write_atomic(s->ctx,"R5SOUND.VOL",p,sizeof p)?R5SOUND_IO:0;
+ uint8_t p[20];memcpy(p,magic,8);catalog_put(p+8,1);catalog_put(p+12,step);catalog_put(p+16,ss_crc32(p,16));
+ return s->write_atomic(s->ctx,file,p,sizeof p)?R5SOUND_IO:0;
 }
+int r5sound_selection_load(const r5sound_storage*s,const r5sound_catalog*c,unsigned*out){return sel_load(s,c,"R5SOUND.SEL","R5SNDSEL",out);}
+int r5sound_selection_save(const r5sound_storage*s,const r5sound_catalog*c,unsigned index){return sel_save(s,c,"R5SOUND.SEL","R5SNDSEL",index);}
+int r5sound_volume_load(const r5sound_storage*s,unsigned*out){return vol_load(s,"R5SOUND.VOL","R5SNDVOL",out);}
+int r5sound_volume_save(const r5sound_storage*s,unsigned step){return vol_save(s,"R5SOUND.VOL","R5SNDVOL",step);}
+int r5focus_selection_load(const r5sound_storage*s,const r5sound_catalog*c,unsigned*out){return sel_load(s,c,"R5FOCUS.SEL","R5FOCSEL",out);}
+int r5focus_selection_save(const r5sound_storage*s,const r5sound_catalog*c,unsigned index){return sel_save(s,c,"R5FOCUS.SEL","R5FOCSEL",index);}
+int r5focus_volume_load(const r5sound_storage*s,unsigned*out){return vol_load(s,"R5FOCUS.VOL","R5FOCVOL",out);}
+int r5focus_volume_save(const r5sound_storage*s,unsigned step){return vol_save(s,"R5FOCUS.VOL","R5FOCVOL",step);}

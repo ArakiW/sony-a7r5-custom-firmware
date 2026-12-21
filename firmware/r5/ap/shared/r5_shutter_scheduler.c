@@ -36,7 +36,10 @@ int r5ss_tick(r5ss_scheduler*s,const r5ss_ops*o){
  if(fault)return R5SS_NATIVE;
  int r=o->poll(o->ctx);if(r<0)return failed(s);
  if(r>0){
-  if((pending||!audible||!gen||gen!=installed)&&!stop){
+  /* Only hard-stop an active clip on mute/config/generation change, NOT on
+   * burst re-trigger (pending), so rapid 16-shot bursts finish cleanly with
+   * zero mid-waveform DMA truncation pop. */
+  if((!audible||!gen||gen!=installed)&&!stop){
    int stopped=o->stop(o->ctx);if(stopped<0)return failed(s);if(stopped)return R5SS_BUSY;
    /* All scheduler/config operations are on one worker. Only expose races. */
    s->stop_sent=1;s->stops++;

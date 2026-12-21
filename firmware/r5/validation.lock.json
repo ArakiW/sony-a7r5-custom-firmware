@@ -5,8 +5,8 @@
   "offline_only": true,
   "device_acceptance_tested": false,
   "components": {
-    "AP": "3e8214576753f15d111909dc9661614e883d3f869d00464b56944e4c1001877f",
-    "CP": "ffaba1a57ff7a8af280507f771c3a437665801817692e075107fb82e96332d28",
+    "AP": "145edc54a34c2fd99d356683fcfb9156bb04baf45fe9cf1e1f89304c78bbcc5e",
+    "CP": "3414d119c24a60d86cd962632845c2be1770864d692842f91ac368235b263a7f",
     "AVCAM": "98eabb3965487e75aadc12518a0821290e4a05994755fa6eea0a13d9ce2d4594",
     "MPR": "0448a14ce06383128c6afc89fdf64be9523fc08190e506cb4d63839116da7709"
   },
@@ -135,14 +135,14 @@
   "owner_handoff": {
     "prepare_outside_settings_lock": {
       "passed": true,
-      "boundary": "在最终 CP 指令回放中，E7 参数检查、15,352 B context 准备、回收和 ACK 在 0x24 锁外；原厂 402f 接收使用原锁。",
+      "boundary": "\u5728\u6700\u7ec8 CP \u6307\u4ee4\u56de\u653e\u4e2d\uff0cE7 \u53c2\u6570\u68c0\u67e5\u300115,352 B context \u51c6\u5907\u3001\u56de\u6536\u548c ACK \u5728 0x24 \u9501\u5916\uff1b\u539f\u5382 402f \u63a5\u6536\u4f7f\u7528\u539f\u9501\u3002",
       "evidence": [
         "cp-receive"
       ]
     },
     "exact_E4_cookie_handoff": {
       "passed": true,
-      "boundary": "最终 AP/CP 各自运行实际指令接口 fixture；原厂选择字段及 tagged cookie 的接收、重复、陈旧和 ACK 经过校验。环境为独立主机 fixture。",
+      "boundary": "\u6700\u7ec8 AP/CP \u5404\u81ea\u8fd0\u884c\u5b9e\u9645\u6307\u4ee4\u63a5\u53e3 fixture\uff1b\u539f\u5382\u9009\u62e9\u5b57\u6bb5\u53ca tagged cookie \u7684\u63a5\u6536\u3001\u91cd\u590d\u3001\u9648\u65e7\u548c ACK \u7ecf\u8fc7\u6821\u9a8c\u3002\u73af\u5883\u4e3a\u72ec\u7acb\u4e3b\u673a fixture\u3002",
       "evidence": [
         "ap-worker",
         "cp-receive"
@@ -150,8 +150,8 @@
     },
     "live_root": {
       "passed": false,
-      "boundary": "原厂 live snapshot 与 work 根传播；0x4baab6 前缀复制已接线。",
-      "reason": "来源和复制路径经静态核对；没有完整实机取景，也未确认持久 live/deferred owner 的最终失效时刻。",
+      "boundary": "\u539f\u5382 live snapshot \u4e0e work \u6839\u4f20\u64ad\uff1b0x4baab6 \u524d\u7f00\u590d\u5236\u5df2\u63a5\u7ebf\u3002",
+      "reason": "\u6765\u6e90\u548c\u590d\u5236\u8def\u5f84\u7ecf\u9759\u6001\u6838\u5bf9\uff1b\u6ca1\u6709\u5b8c\u6574\u5b9e\u673a\u53d6\u666f\uff0c\u4e5f\u672a\u786e\u8ba4\u6301\u4e45 live/deferred owner \u7684\u6700\u7ec8\u5931\u6548\u65f6\u523b\u3002",
       "evidence": [
         "live-static",
         "owner-static",
@@ -161,8 +161,8 @@
     },
     "pending_gamma": {
       "passed": false,
-      "boundary": "原厂 pending color 到 Gamma 输入 +0xc；只替换 516 B 曲线纵坐标。",
-      "reason": "Gamma 指令 fixture 已通过，但 pending 跨 root 与全部异步复制生命周期未完整验证。",
+      "boundary": "\u539f\u5382 pending color \u5230 Gamma \u8f93\u5165 +0xc\uff1b\u53ea\u66ff\u6362 516 B \u66f2\u7ebf\u7eb5\u5750\u6807\u3002",
+      "reason": "Gamma \u6307\u4ee4 fixture \u5df2\u901a\u8fc7\uff0c\u4f46 pending \u8de8 root \u4e0e\u5168\u90e8\u5f02\u6b65\u590d\u5236\u751f\u547d\u5468\u671f\u672a\u5b8c\u6574\u9a8c\u8bc1\u3002",
       "evidence": [
         "cp-gamma",
         "owner-static",
@@ -171,8 +171,8 @@
     },
     "AA_three_routes": {
       "passed": false,
-      "boundary": "原厂 AA 三个同步 grid 提交调用使用 descriptor 所附 generation。",
-      "reason": "三个入口有接线及前像核验；全链路并发更新、释放、各渲染结果未实机验证。",
+      "boundary": "\u539f\u5382 AA \u4e09\u4e2a\u540c\u6b65 grid \u63d0\u4ea4\u8c03\u7528\u4f7f\u7528 descriptor \u6240\u9644 generation\u3002",
+      "reason": "\u4e09\u4e2a\u5165\u53e3\u6709\u63a5\u7ebf\u53ca\u524d\u50cf\u6838\u9a8c\uff1b\u5168\u94fe\u8def\u5e76\u53d1\u66f4\u65b0\u3001\u91ca\u653e\u3001\u5404\u6e32\u67d3\u7ed3\u679c\u672a\u5b9e\u673a\u9a8c\u8bc1\u3002",
       "evidence": [
         "cp-build",
         "cp-grid-sync"
@@ -180,8 +180,8 @@
     },
     "capture_freeze_clone": {
       "passed": false,
-      "boundary": "原厂 capture、freeze、snapshot 保存同一 generation。",
-      "reason": "参考 R5 的选择／冻结序号校验、490 槽位绑定和回池失败保护已回放；中间 M4 clone 原型已撤销，仍未证明全部物理调度生命周期。",
+      "boundary": "\u539f\u5382 capture\u3001freeze\u3001snapshot \u4fdd\u5b58\u540c\u4e00 generation\u3002",
+      "reason": "\u53c2\u8003 R5 \u7684\u9009\u62e9\uff0f\u51bb\u7ed3\u5e8f\u53f7\u6821\u9a8c\u3001490 \u69fd\u4f4d\u7ed1\u5b9a\u548c\u56de\u6c60\u5931\u8d25\u4fdd\u62a4\u5df2\u56de\u653e\uff1b\u4e2d\u95f4 M4 clone \u539f\u578b\u5df2\u64a4\u9500\uff0c\u4ecd\u672a\u8bc1\u660e\u5168\u90e8\u7269\u7406\u8c03\u5ea6\u751f\u547d\u5468\u671f\u3002",
       "evidence": [
         "owner-static",
         "cp-build",
@@ -192,8 +192,8 @@
     },
     "successful_pool_return": {
       "passed": false,
-      "boundary": "原厂成功回池压入 free-list 时释放任务引用。",
-      "reason": "已核验补丁前像与指令边界，未复现全机任务退出与对象复用。",
+      "boundary": "\u539f\u5382\u6210\u529f\u56de\u6c60\u538b\u5165 free-list \u65f6\u91ca\u653e\u4efb\u52a1\u5f15\u7528\u3002",
+      "reason": "\u5df2\u6838\u9a8c\u8865\u4e01\u524d\u50cf\u4e0e\u6307\u4ee4\u8fb9\u754c\uff0c\u672a\u590d\u73b0\u5168\u673a\u4efb\u52a1\u9000\u51fa\u4e0e\u5bf9\u8c61\u590d\u7528\u3002",
       "evidence": [
         "owner-static",
         "cp-build",
@@ -202,8 +202,8 @@
     },
     "off_control_reclamation": {
       "passed": false,
-      "boundary": "Off 不分配新 context，最后原厂所有者归还后由 CP 控制路径回收。",
-      "reason": "指令 fixture 证明模型所归还 context 的回收，未证明全部实际预览、拍摄和持久快照何时退场。",
+      "boundary": "Off \u4e0d\u5206\u914d\u65b0 context\uff0c\u6700\u540e\u539f\u5382\u6240\u6709\u8005\u5f52\u8fd8\u540e\u7531 CP \u63a7\u5236\u8def\u5f84\u56de\u6536\u3002",
+      "reason": "\u6307\u4ee4 fixture \u8bc1\u660e\u6a21\u578b\u6240\u5f52\u8fd8 context \u7684\u56de\u6536\uff0c\u672a\u8bc1\u660e\u5168\u90e8\u5b9e\u9645\u9884\u89c8\u3001\u62cd\u6444\u548c\u6301\u4e45\u5feb\u7167\u4f55\u65f6\u9000\u573a\u3002",
       "evidence": [
         "cp-receive",
         "live-static"
@@ -211,20 +211,24 @@
     }
   },
   "limits": [
-    "4.67 从 4.65 冻结源码派生，按用户提供的 R5 audit-fixes-20261123 修复；4.66 只作为失败对照。",
-    "中间 M4 clone、HEIF Notify 副本和 JPEG EXIF 替代原型已撤销；最终以参考 R5 的局部 view、显影后同步和私有 MPR 写头方案为准。",
-    "离线回放不等同机身完整调度、物理介质写入或连续拍摄实测；参考包实机反馈不替代本包验收。",
-    "继续按参考 R5 清理 4.65/4.66 的快照跨代发布与回池返回值误判；前一中间 CP 作为负例证据保留。",
-    "4.73 由 4.67 冻结 ZIP 派生。取景／照片 PreReview 与全量模式设置的回放使用模拟 RAM、MMIO 和受控时序。整机启动、拍摄和录像仍待验证。",
-    "4.73 闪烁修复版在 4.67 派生树上修复了 owners.c 的 CLAIMED(0x80000000) 无锁读写竞态与双写重复槽位、grid_owners.c 同类 BUSY 竞态及 grid.c od_grid_live_build 的 index*1620 bank 偏移；实机录像闪烁消除仍需机身实拍复测。",
-    "4.74 集成 waveform-display-v2 曝光波形图（已通过 ASP2 0x00bef218->0x01a39498 绑定 4.74 自定义裁切测光并移除 ASP1 死分支）；离线回放全通过，实机 EVF/LCD 流畅度、曝光标定及原生 16:9 网格读出仍需机身验收。",
-    "4.76 基于 4.74 修复竖拍 UI 下曝光波形图左右投影方向（AP 通过 0xe8 WFMO 单向 IPC 将屏幕方向同步至 CP 0x00496022，支持横屏、竖拍 CW90/CCW90、自拍屏 mapping=4 翻转与全画幅/裁切画幅）；离线 Unicorn 端到端验证（波形图 9 项 + AP 690 项 + Filter/Fn/UI 全量回归 + CP 0 UDIV/SDIV）全部通过，实机验收仍待机身测试。",
-    "4.77 在 4.76 基础上集成 A7CR 2.01 AI Auto 主体识别与 A 口 LA-EA5 AF、30 槽自定义滤镜（AP+CP 全链路放开至 1..30 槽）、全 12 区域 GL 模板 R6 ST 三光源（B+A1+A2）及直方图/波形图电子水平线开关（mkey=0x446 / apid=0x081d，默认关闭，row_count=2，覆盖 LCD/EVF Still+Movie+Fallback）；CP 侧 0x0012814c=0x0090d000 保住 0x01aa3000，波形图 V2 迁至 0x01af9000..0x01afb000（栈顶 0x01af8000 留 4 KiB 保护页）；v7 修复早启栈碰撞（统一早启加载器迁至 0x00108f20..0x00108fe8，wfm2_cp_early_loader 迁至 ASPECT 页尾 0x01aa3900，彻底清空 Core 0 早启栈区 [0x00109d5c, 0x00109f28)）。用户已确认 4.77 v7 实机开机及功能正常。",
-    "4.78 在 4.77 v7 基础上保持 CP/AVCAM/MPR 逐字节不变，仅落 3 项 AP 侧菜单与体验修复：（1）将「直方图水平线」(mkey=0x446 / apid=0x081d) 由「电源设置选项」(0x3b[1]) 与「显示选项」(0x3a[12]) 休眠槽 0x444 互换并同步更新逆向分组/子页映射及清空静态限定标志，使其紧邻「波形图显示」(0x443) 正下方且静态/视频全可见；（2）给「自定义滤镜」主菜单标题补上 Sony PUA 静态+动态叠标 \\ue662（UTF-8 \\xee\\x99\\xa2），D9 内页标题保持纯文本；（3）为 24 路静态/动态 Fn BK4 槽位校验器（apid 0x07ad..0x07c4）增加 20 B 包装函数放行私有 MID 0x635，防止后续刷机迁移重置 Fn 槽位。离线构建、反汇编与封装签名明文校验全通过，实机验收仍待机身刷入复测。",
-    "4.79 fix1 审查修复：将镜头白平衡菜单行 ID 从 0x1660 迁移至 0x1680 并增加编译期区间互斥静态断言；AP 侧增加收包溢出补查标志、发包失败重试、双卡冷启动未就绪卡槽有界等待与 3 次 open 重试，并在置灰时强制将开关设为关闭且持久化；CP 侧 0x00a569bc 出口钩子保存/恢复 r0/r1，将 lwb_active_r/b 合并为原子 uint32_t lwb_active_rb，将 WB 快路径改为零 OSAL 纯内存校验并把 IPC 发包收口至 IPC 线程。",
-    "4.79 fix2 双子智能体独立审计修复：CP 侧修复 wfm2_cp_orient_rx_hook 24B 8字节栈对齐、wfm2_cp_on_lens_wb 严格只读（消除写-写竞态）、LWB_OP_SET_WB 校验 pkt_crc 后再清零 override、lwb_send_notify 返回状态且失败不提交 lwb_last_crc；AP 侧修复冷启动中断后补完初始化 (if cold || !g_boot_done)、丢弃预启动与溢出过期帧避免误清用户「开」设置、以及 commit 复查与 service 落盘前置灰关机不变量兜底。",
-    "4.79 fix3 终审回归修复（CP 逐字节不变）：AP 新增 g_lens_known 标志，仅在收到首次有效 LWB_OP_LENS_NOTIFY 后才允许 service() 自动清零已保存的开状态并写回 eMMC，防止冷启动首个 tick 永久抹除 LENSWB_CFG.BIN=1；仅在 lwb_store_begin() 成功后置 g_boot_done=1；移除 boot() 中跨线程非原子写 g_query_ticks=0。",
+    "4.67 \u4ece 4.65 \u51bb\u7ed3\u6e90\u7801\u6d3e\u751f\uff0c\u6309\u7528\u6237\u63d0\u4f9b\u7684 R5 audit-fixes-20261123 \u4fee\u590d\uff1b4.66 \u53ea\u4f5c\u4e3a\u5931\u8d25\u5bf9\u7167\u3002",
+    "\u4e2d\u95f4 M4 clone\u3001HEIF Notify \u526f\u672c\u548c JPEG EXIF \u66ff\u4ee3\u539f\u578b\u5df2\u64a4\u9500\uff1b\u6700\u7ec8\u4ee5\u53c2\u8003 R5 \u7684\u5c40\u90e8 view\u3001\u663e\u5f71\u540e\u540c\u6b65\u548c\u79c1\u6709 MPR \u5199\u5934\u65b9\u6848\u4e3a\u51c6\u3002",
+    "\u79bb\u7ebf\u56de\u653e\u4e0d\u7b49\u540c\u673a\u8eab\u5b8c\u6574\u8c03\u5ea6\u3001\u7269\u7406\u4ecb\u8d28\u5199\u5165\u6216\u8fde\u7eed\u62cd\u6444\u5b9e\u6d4b\uff1b\u53c2\u8003\u5305\u5b9e\u673a\u53cd\u9988\u4e0d\u66ff\u4ee3\u672c\u5305\u9a8c\u6536\u3002",
+    "\u7ee7\u7eed\u6309\u53c2\u8003 R5 \u6e05\u7406 4.65/4.66 \u7684\u5feb\u7167\u8de8\u4ee3\u53d1\u5e03\u4e0e\u56de\u6c60\u8fd4\u56de\u503c\u8bef\u5224\uff1b\u524d\u4e00\u4e2d\u95f4 CP \u4f5c\u4e3a\u8d1f\u4f8b\u8bc1\u636e\u4fdd\u7559\u3002",
+    "4.73 \u7531 4.67 \u51bb\u7ed3 ZIP \u6d3e\u751f\u3002\u53d6\u666f\uff0f\u7167\u7247 PreReview \u4e0e\u5168\u91cf\u6a21\u5f0f\u8bbe\u7f6e\u7684\u56de\u653e\u4f7f\u7528\u6a21\u62df RAM\u3001MMIO \u548c\u53d7\u63a7\u65f6\u5e8f\u3002\u6574\u673a\u542f\u52a8\u3001\u62cd\u6444\u548c\u5f55\u50cf\u4ecd\u5f85\u9a8c\u8bc1\u3002",
+    "4.73 \u95ea\u70c1\u4fee\u590d\u7248\u5728 4.67 \u6d3e\u751f\u6811\u4e0a\u4fee\u590d\u4e86 owners.c \u7684 CLAIMED(0x80000000) \u65e0\u9501\u8bfb\u5199\u7ade\u6001\u4e0e\u53cc\u5199\u91cd\u590d\u69fd\u4f4d\u3001grid_owners.c \u540c\u7c7b BUSY \u7ade\u6001\u53ca grid.c od_grid_live_build \u7684 index*1620 bank \u504f\u79fb\uff1b\u5b9e\u673a\u5f55\u50cf\u95ea\u70c1\u6d88\u9664\u4ecd\u9700\u673a\u8eab\u5b9e\u62cd\u590d\u6d4b\u3002",
+    "4.74 \u96c6\u6210 waveform-display-v2 \u66dd\u5149\u6ce2\u5f62\u56fe\uff08\u5df2\u901a\u8fc7 ASP2 0x00bef218->0x01a39498 \u7ed1\u5b9a 4.74 \u81ea\u5b9a\u4e49\u88c1\u5207\u6d4b\u5149\u5e76\u79fb\u9664 ASP1 \u6b7b\u5206\u652f\uff09\uff1b\u79bb\u7ebf\u56de\u653e\u5168\u901a\u8fc7\uff0c\u5b9e\u673a EVF/LCD \u6d41\u7545\u5ea6\u3001\u66dd\u5149\u6807\u5b9a\u53ca\u539f\u751f 16:9 \u7f51\u683c\u8bfb\u51fa\u4ecd\u9700\u673a\u8eab\u9a8c\u6536\u3002",
+    "4.76 \u57fa\u4e8e 4.74 \u4fee\u590d\u7ad6\u62cd UI \u4e0b\u66dd\u5149\u6ce2\u5f62\u56fe\u5de6\u53f3\u6295\u5f71\u65b9\u5411\uff08AP \u901a\u8fc7 0xe8 WFMO \u5355\u5411 IPC \u5c06\u5c4f\u5e55\u65b9\u5411\u540c\u6b65\u81f3 CP 0x00496022\uff0c\u652f\u6301\u6a2a\u5c4f\u3001\u7ad6\u62cd CW90/CCW90\u3001\u81ea\u62cd\u5c4f mapping=4 \u7ffb\u8f6c\u4e0e\u5168\u753b\u5e45/\u88c1\u5207\u753b\u5e45\uff09\uff1b\u79bb\u7ebf Unicorn \u7aef\u5230\u7aef\u9a8c\u8bc1\uff08\u6ce2\u5f62\u56fe 9 \u9879 + AP 690 \u9879 + Filter/Fn/UI \u5168\u91cf\u56de\u5f52 + CP 0 UDIV/SDIV\uff09\u5168\u90e8\u901a\u8fc7\uff0c\u5b9e\u673a\u9a8c\u6536\u4ecd\u5f85\u673a\u8eab\u6d4b\u8bd5\u3002",
+    "4.77 \u5728 4.76 \u57fa\u7840\u4e0a\u96c6\u6210 A7CR 2.01 AI Auto \u4e3b\u4f53\u8bc6\u522b\u4e0e A \u53e3 LA-EA5 AF\u300130 \u69fd\u81ea\u5b9a\u4e49\u6ee4\u955c\uff08AP+CP \u5168\u94fe\u8def\u653e\u5f00\u81f3 1..30 \u69fd\uff09\u3001\u5168 12 \u533a\u57df GL \u6a21\u677f R6 ST \u4e09\u5149\u6e90\uff08B+A1+A2\uff09\u53ca\u76f4\u65b9\u56fe/\u6ce2\u5f62\u56fe\u7535\u5b50\u6c34\u5e73\u7ebf\u5f00\u5173\uff08mkey=0x446 / apid=0x081d\uff0c\u9ed8\u8ba4\u5173\u95ed\uff0crow_count=2\uff0c\u8986\u76d6 LCD/EVF Still+Movie+Fallback\uff09\uff1bCP \u4fa7 0x0012814c=0x0090d000 \u4fdd\u4f4f 0x01aa3000\uff0c\u6ce2\u5f62\u56fe V2 \u8fc1\u81f3 0x01af9000..0x01afb000\uff08\u6808\u9876 0x01af8000 \u7559 4 KiB \u4fdd\u62a4\u9875\uff09\uff1bv7 \u4fee\u590d\u65e9\u542f\u6808\u78b0\u649e\uff08\u7edf\u4e00\u65e9\u542f\u52a0\u8f7d\u5668\u8fc1\u81f3 0x00108f20..0x00108fe8\uff0cwfm2_cp_early_loader \u8fc1\u81f3 ASPECT \u9875\u5c3e 0x01aa3900\uff0c\u5f7b\u5e95\u6e05\u7a7a Core 0 \u65e9\u542f\u6808\u533a [0x00109d5c, 0x00109f28)\uff09\u3002\u7528\u6237\u5df2\u786e\u8ba4 4.77 v7 \u5b9e\u673a\u5f00\u673a\u53ca\u529f\u80fd\u6b63\u5e38\u3002",
+    "4.78 \u5728 4.77 v7 \u57fa\u7840\u4e0a\u4fdd\u6301 CP/AVCAM/MPR \u9010\u5b57\u8282\u4e0d\u53d8\uff0c\u4ec5\u843d 3 \u9879 AP \u4fa7\u83dc\u5355\u4e0e\u4f53\u9a8c\u4fee\u590d\uff1a\uff081\uff09\u5c06\u300c\u76f4\u65b9\u56fe\u6c34\u5e73\u7ebf\u300d(mkey=0x446 / apid=0x081d) \u7531\u300c\u7535\u6e90\u8bbe\u7f6e\u9009\u9879\u300d(0x3b[1]) \u4e0e\u300c\u663e\u793a\u9009\u9879\u300d(0x3a[12]) \u4f11\u7720\u69fd 0x444 \u4e92\u6362\u5e76\u540c\u6b65\u66f4\u65b0\u9006\u5411\u5206\u7ec4/\u5b50\u9875\u6620\u5c04\u53ca\u6e05\u7a7a\u9759\u6001\u9650\u5b9a\u6807\u5fd7\uff0c\u4f7f\u5176\u7d27\u90bb\u300c\u6ce2\u5f62\u56fe\u663e\u793a\u300d(0x443) \u6b63\u4e0b\u65b9\u4e14\u9759\u6001/\u89c6\u9891\u5168\u53ef\u89c1\uff1b\uff082\uff09\u7ed9\u300c\u81ea\u5b9a\u4e49\u6ee4\u955c\u300d\u4e3b\u83dc\u5355\u6807\u9898\u8865\u4e0a Sony PUA \u9759\u6001+\u52a8\u6001\u53e0\u6807 \\ue662\uff08UTF-8 \\xee\\x99\\xa2\uff09\uff0cD9 \u5185\u9875\u6807\u9898\u4fdd\u6301\u7eaf\u6587\u672c\uff1b\uff083\uff09\u4e3a 24 \u8def\u9759\u6001/\u52a8\u6001 Fn BK4 \u69fd\u4f4d\u6821\u9a8c\u5668\uff08apid 0x07ad..0x07c4\uff09\u589e\u52a0 20 B \u5305\u88c5\u51fd\u6570\u653e\u884c\u79c1\u6709 MID 0x635\uff0c\u9632\u6b62\u540e\u7eed\u5237\u673a\u8fc1\u79fb\u91cd\u7f6e Fn \u69fd\u4f4d\u3002\u79bb\u7ebf\u6784\u5efa\u3001\u53cd\u6c47\u7f16\u4e0e\u5c01\u88c5\u7b7e\u540d\u660e\u6587\u6821\u9a8c\u5168\u901a\u8fc7\uff0c\u5b9e\u673a\u9a8c\u6536\u4ecd\u5f85\u673a\u8eab\u5237\u5165\u590d\u6d4b\u3002",
+    "4.79 fix1 \u5ba1\u67e5\u4fee\u590d\uff1a\u5c06\u955c\u5934\u767d\u5e73\u8861\u83dc\u5355\u884c ID \u4ece 0x1660 \u8fc1\u79fb\u81f3 0x1680 \u5e76\u589e\u52a0\u7f16\u8bd1\u671f\u533a\u95f4\u4e92\u65a5\u9759\u6001\u65ad\u8a00\uff1bAP \u4fa7\u589e\u52a0\u6536\u5305\u6ea2\u51fa\u8865\u67e5\u6807\u5fd7\u3001\u53d1\u5305\u5931\u8d25\u91cd\u8bd5\u3001\u53cc\u5361\u51b7\u542f\u52a8\u672a\u5c31\u7eea\u5361\u69fd\u6709\u754c\u7b49\u5f85\u4e0e 3 \u6b21 open \u91cd\u8bd5\uff0c\u5e76\u5728\u7f6e\u7070\u65f6\u5f3a\u5236\u5c06\u5f00\u5173\u8bbe\u4e3a\u5173\u95ed\u4e14\u6301\u4e45\u5316\uff1bCP \u4fa7 0x00a569bc \u51fa\u53e3\u94a9\u5b50\u4fdd\u5b58/\u6062\u590d r0/r1\uff0c\u5c06 lwb_active_r/b \u5408\u5e76\u4e3a\u539f\u5b50 uint32_t lwb_active_rb\uff0c\u5c06 WB \u5feb\u8def\u5f84\u6539\u4e3a\u96f6 OSAL \u7eaf\u5185\u5b58\u6821\u9a8c\u5e76\u628a IPC \u53d1\u5305\u6536\u53e3\u81f3 IPC \u7ebf\u7a0b\u3002",
+    "4.79 fix2 \u53cc\u5b50\u667a\u80fd\u4f53\u72ec\u7acb\u5ba1\u8ba1\u4fee\u590d\uff1aCP \u4fa7\u4fee\u590d wfm2_cp_orient_rx_hook 24B 8\u5b57\u8282\u6808\u5bf9\u9f50\u3001wfm2_cp_on_lens_wb \u4e25\u683c\u53ea\u8bfb\uff08\u6d88\u9664\u5199-\u5199\u7ade\u6001\uff09\u3001LWB_OP_SET_WB \u6821\u9a8c pkt_crc \u540e\u518d\u6e05\u96f6 override\u3001lwb_send_notify \u8fd4\u56de\u72b6\u6001\u4e14\u5931\u8d25\u4e0d\u63d0\u4ea4 lwb_last_crc\uff1bAP \u4fa7\u4fee\u590d\u51b7\u542f\u52a8\u4e2d\u65ad\u540e\u8865\u5b8c\u521d\u59cb\u5316 (if cold || !g_boot_done)\u3001\u4e22\u5f03\u9884\u542f\u52a8\u4e0e\u6ea2\u51fa\u8fc7\u671f\u5e27\u907f\u514d\u8bef\u6e05\u7528\u6237\u300c\u5f00\u300d\u8bbe\u7f6e\u3001\u4ee5\u53ca commit \u590d\u67e5\u4e0e service \u843d\u76d8\u524d\u7f6e\u7070\u5173\u673a\u4e0d\u53d8\u91cf\u515c\u5e95\u3002",
+    "4.79 fix3 \u7ec8\u5ba1\u56de\u5f52\u4fee\u590d\uff08CP \u9010\u5b57\u8282\u4e0d\u53d8\uff09\uff1aAP \u65b0\u589e g_lens_known \u6807\u5fd7\uff0c\u4ec5\u5728\u6536\u5230\u9996\u6b21\u6709\u6548 LWB_OP_LENS_NOTIFY \u540e\u624d\u5141\u8bb8 service() \u81ea\u52a8\u6e05\u96f6\u5df2\u4fdd\u5b58\u7684\u5f00\u72b6\u6001\u5e76\u5199\u56de eMMC\uff0c\u9632\u6b62\u51b7\u542f\u52a8\u9996\u4e2a tick \u6c38\u4e45\u62b9\u9664 LENSWB_CFG.BIN=1\uff1b\u4ec5\u5728 lwb_store_begin() \u6210\u529f\u540e\u7f6e g_boot_done=1\uff1b\u79fb\u9664 boot() \u4e2d\u8de8\u7ebf\u7a0b\u975e\u539f\u5b50\u5199 g_query_ticks=0\u3002",
     "4.79 fix4 over-defense cleanup: single-open boot + 2.5s media wait cap, zero-stack wfm2_cp_on_lens_wb (removed lwb_active_crc & per-frame FNV), removed page-cache readback verify, removed g_lens_known/after_rx fallback, collapsed menu_commit & single rx_overflow requery.",
-    "4.80: fix r5_lenswb_boot SD open (direct r5_native_fsys_open A:/LENSWB.BIN instead of R5NATIVE.BIN-only adapter), rename menu to 副厂矫正, and move 0x638 into 镜头补偿 submenu (0x0585ad88) right below 失真补偿 (0xba)."
+    "4.80: fix r5_lenswb_boot SD open (direct r5_native_fsys_open A:/LENSWB.BIN instead of R5NATIVE.BIN-only adapter), rename menu to \u526f\u5382\u77eb\u6b63, and move 0x638 into \u955c\u5934\u8865\u507f submenu (0x0585ad88) right below \u5931\u771f\u8865\u507f (0xba)."
+  ],
+  "notes": [
+    "4.50+dcal: merged upstream R5 4.81 LCD-only VPH P1 hardware display calibration (712B DCL2 root DCAL.BIN, native menu 0x641 \u5c4f\u5e55\u6821\u8272 in Group 0x38 slot 13, 8 KiB CP RX + 4 KiB RW, 3 VPH P1 hooks at 0x00bef1e0..0x00bef1f8, EVF 100% factory passthrough).",
+    "4.51 fix: reverted CP back to proven 4.49 single-4KiB-page layout (3666 B, 0x01af9000..0x01afa000 RX, 0x01afa000..0x01afb000 RW), removed untested msaout SA dereference and 4.81 DCAL VPH hooks to fix 4.50 LiveView garbled-screen bootloop; retains all safe 4.50 AP features (fast -O2 15MP Night HDR, standalone Focus Stacking 0x63f, standalone 240MP/61MP Pixel Shift 0x640)."
   ]
 }

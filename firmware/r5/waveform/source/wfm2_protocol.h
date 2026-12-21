@@ -51,9 +51,12 @@
 #define LWB_OP_LENS_NOTIFY         1u
 #define LWB_OP_SET_WB              2u
 #define LWB_OP_QUERY_LENS          3u
+#define LWB_OP_QUERY_SPOT          4u
+#define LWB_OP_SPOT_REPLY          5u
 #define LWB_NOTIFY_LEN             80u
 #define LWB_SET_WB_LEN             24u
 #define LWB_QUERY_LEN              16u
+#define LWB_SPOT_REPLY_LEN         36u
 #define LWB_NAME_LEN               64u
 #define LWB_GAIN_MIN               180u
 #define LWB_GAIN_MAX               350u

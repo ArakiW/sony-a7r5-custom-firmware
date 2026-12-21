@@ -60,7 +60,7 @@ def main():
     (out / 'resources.log').write_text(compiled.stdout + compiled.stderr)
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
     resource_sha = sha(out / 'resources/manifest.json')
-    assert resource_sha == '97d53cc175b07ee72517b1e9e9a45f57d68cd9e6d4bd8370945608b501ed5c27'
+    assert resource_sha == 'cf41a025a89634f509cb344ba8157b2bd0774b87d0d4f9c62f73770b6c1643ff'
     report = dict(passed=True, version='4.76', camera_io=False,
         AVCAM=av_report['sha256'], MPR=mp_report['sha256'],
         resource_manifest_sha256=resource_sha,

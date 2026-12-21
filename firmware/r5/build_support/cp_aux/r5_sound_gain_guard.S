@@ -13,19 +13,21 @@ r5ss_cp_guard_gain:
  mrs r3,apsr
  push {r3,r4}
  bl r5ss_cp_sound_page_error
- cmp r0,#0
- ite eq
- ldreq r0,=r5ss_cp_gain_hook
- ldrne r0,=.Loriginal_gain+1
+ cbnz r0,1f
+ ldr r0,=r5ss_cp_gain_hook
+ b 2f
+1:
+ adr r0,.Loriginal_gain
+ adds r0,#1
+2:
  str r0,[sp,#32]
  pop {r3,r4}
  msr apsr_nzcvqg,r3
  pop {r0-r3,r12,lr}
  ldr pc,[sp],#8
+.balign 4
 .Loriginal_gain:
  ldrb r0,[r5,#4]
  strb r0,[sp,#4]
- ldr pc,1f
- .balign 4
-1: .word 0x1998bf
+ b.w native_gain_cont
  .ltorg

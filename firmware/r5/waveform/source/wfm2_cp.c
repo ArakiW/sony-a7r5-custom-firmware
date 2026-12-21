@@ -5,6 +5,8 @@
 #define OPD_RUN_STATE_VA            0x0192b6b4u /* 2 == OPD active running state */
 #define OPD_SCALE_B2C_VA            0x01f13a1eu /* uint16_t readout-mode scale_b2c (nominal 113) */
 #define OPD_CTRL_CUR_COMPLETED_OFF  0x1c8u      /* SyncOpdController::current_completed */
+#define OPD_CTRL_4CMAP_SA_OFF       0x1d0u      /* SyncOpdController::4cmap 64-bit SA */
+#define CP_WB_ROOT_PTR_VA           0x0165d79cu /* *(0x0165d758 + 0x44) -> active wb_blk (+0x20/22/24 Q12 R/G/B) */
 #define OPD_SCALE_NOMINAL           113u
 #define OPD_BLACK_FLOOR             5u          /* BK4 0x02a6000c black floor */
 #define OPD_CLIP_RAW                4090u       /* 12-bit hardware saturation threshold */
@@ -36,11 +38,18 @@ struct wfm2_cp_state {
     uint8_t  lwb_has_lens;               /* 1 when E-mount lens has valid ASCII LensModel */
     uint32_t lwb_last_crc;               /* FNV-1a of last observed BL_LENS_DATA+0x17b (IPC thread) */
     uint32_t lwb_active_rb;              /* Packed Q8 (b << 16) | r transmittance override (180..350) */
+    uint32_t spot_seq;                   /* Seqlock (odd=writing, even=stable) for Phase 2 spot meter */
+    uint16_t spot_c[4];                  /* Center 2x2 4cmap Bayer quad (c0,c1,c2,c3) */
+    uint16_t spot_wb[3];                 /* Active CP wb_blk Q12 gains (r,g,b; 0x1000=1.0) */
+    uint8_t  spot_ire;                   /* Center 2x2 calibrated IRE (0..100) */
+    uint8_t  spot_flags;                 /* bit0=smap_valid, bit1=4cmap_valid, bit2=wb_valid */
     struct wfm2_wire_frame slots[2] __attribute__((aligned(4)));
 };
 
 _Static_assert(sizeof(struct wfm2_cp_state) <= 1600u, "CP WFM2 state must fit comfortably in 4 KiB RW");
 _Static_assert((sizeof(struct wfm2_wire_frame) & 1u) == 0u, "Wire frame size must be 2-byte multiple");
+_Static_assert(__builtin_offsetof(struct wfm2_cp_state, spot_wb) == __builtin_offsetof(struct wfm2_cp_state, spot_c) + 8u,
+               "spot_c and spot_wb must be contiguous 14-byte payload");
 
 /* Placed at 0x00127000 (sole .bss object in CP module, zeroed by wfm2_cp_loader). */
 struct wfm2_cp_state g_wfm2_cp_state;
@@ -198,36 +207,62 @@ static uint32_t lwb_fnv(const uint8_t *p, uint32_t n, uint32_t skip_chk) {
     return h;
 }
 
-static int lwb_send_notify(uint8_t has_lens, uint32_t lens_crc, const uint8_t name[LWB_NAME_LEN]) {
+static int lwb_send_pkt(uint8_t op, uint8_t flags, uint32_t field8,
+                        const uint8_t *body, uint32_t body_len) {
     typedef int (*fn_alloc_t)(uint32_t, void **, uint32_t, uint32_t);
     typedef void (*fn_set_src_t)(void *, uint32_t);
     typedef int (*fn_send_t)(uint32_t, void *);
     typedef int (*fn_free_t)(uint32_t, void *);
+    uint32_t total = 16u + body_len;
     void *allocation = 0;
-    if (((fn_alloc_t)(uintptr_t)0x0053c221u)(WFM2_IPC_AP_SRC, &allocation, LWB_NOTIFY_LEN, 0u) != 0
+    if (((fn_alloc_t)(uintptr_t)0x0053c221u)(WFM2_IPC_AP_SRC, &allocation, total, 0u) != 0
         || allocation == 0) {
         return 0;
     }
     uint8_t *q = (uint8_t *)allocation;
     ((fn_set_src_t)(uintptr_t)0x00baaaa1u)(q, WFM2_IPC_CP_QUEUE);
-    for (uint32_t i = 0u; i < LWB_NOTIFY_LEN; ++i) {
-        q[i] = 0u;
-    }
     q[0] = LWB_IPC_TAG;
     q[1] = LWB_IPC_VER;
-    q[2] = LWB_OP_LENS_NOTIFY;
-    q[3] = has_lens;
+    q[2] = op;
+    q[3] = flags;
     lwb_put32(q + 4u, LWB_MAGIC);
-    lwb_put32(q + 8u, lens_crc);
-    for (uint32_t i = 0u; i < LWB_NAME_LEN; ++i) {
-        q[16u + i] = name[i];
-    }
-    lwb_put32(q + 12u, lwb_fnv(q, LWB_NOTIFY_LEN, 1u));
+    lwb_put32(q + 8u, field8);
+    lwb_put32(q + 12u, 0u);
+    for (uint32_t i = 0u; i < body_len; ++i) q[16u + i] = body[i];
+    lwb_put32(q + 12u, lwb_fnv(q, total, 1u));
     if (((fn_send_t)(uintptr_t)0x0053bb55u)(WFM2_IPC_AP_SRC, q) != 0) {
         (void)((fn_free_t)(uintptr_t)0x0053c31du)(WFM2_IPC_AP_SRC, q);
         return 0;
     }
     return 1;
+}
+
+static int lwb_send_notify(uint8_t has_lens, uint32_t lens_crc, const uint8_t name[LWB_NAME_LEN]) {
+    return lwb_send_pkt(LWB_OP_LENS_NOTIFY, has_lens, lens_crc, name, LWB_NAME_LEN);
+}
+
+static int lwb_send_spot_reply(void) {
+    struct wfm2_cp_state *s = &g_wfm2_cp_state;
+    uint8_t body[20];
+    for (uint32_t i = 0u; i < 20u; ++i) body[i] = 0u;
+    uint8_t flg = 0u;
+    uint32_t pub = 0u;
+    if (*(const volatile uint32_t *)(uintptr_t)OPD_RUN_STATE_VA == 2u) {
+        for (uint32_t a = 0u; a < 3u; ++a) {
+            uint32_t sq1 = __atomic_load_n(&s->spot_seq, __ATOMIC_ACQUIRE);
+            if ((sq1 & 1u) != 0u || sq1 == 0u) continue;
+            body[0] = s->spot_ire;
+            flg = s->spot_flags;
+            const uint8_t *src = (const uint8_t *)s->spot_c;
+            for (uint32_t i = 0u; i < 14u; ++i) body[2u + i] = src[i];
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            if (sq1 == __atomic_load_n(&s->spot_seq, __ATOMIC_ACQUIRE)) {
+                pub = sq1 >> 1;
+                break;
+            }
+        }
+    }
+    return lwb_send_pkt(LWB_OP_SPOT_REPLY, flg, pub, body, 20u);
 }
 
 static uint32_t lwb_read_lens(uint8_t *out_has_lens, uint8_t name[LWB_NAME_LEN]) {
@@ -323,6 +358,8 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
                 }
             } else if (p[2] == LWB_OP_QUERY_LENS && n == LWB_QUERY_LEN) {
                 lwb_check_and_notify(p[3]);
+            } else if (p[2] == LWB_OP_QUERY_SPOT && n == LWB_QUERY_LEN) {
+                (void)lwb_send_spot_reply();
             }
         }
         return 1u;
@@ -351,15 +388,6 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
         return;
     }
     struct wfm2_cp_state *s = &g_wfm2_cp_state;
-    if (*(const volatile uint32_t *)(uintptr_t)VFX_HIST_CONT_VA == 0u
-        && *(const volatile uint32_t *)(uintptr_t)VFX_HIST_DONE_CB_VA == 0u) {
-        if (__atomic_load_n(&s->slot_seq[0], __ATOMIC_RELAXED) != 0u
-            || __atomic_load_n(&s->slot_seq[1], __ATOMIC_RELAXED) != 0u) {
-            __atomic_store_n(&s->slot_seq[0], 0u, __ATOMIC_RELEASE);
-            __atomic_store_n(&s->slot_seq[1], 0u, __ATOMIC_RELEASE);
-        }
-        return;
-    }
     const uint8_t *item = *(const uint8_t * const volatile *)(ctrl + OPD_CTRL_CUR_COMPLETED_OFF);
     if (item == 0) {
         return;
@@ -382,6 +410,49 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
     uint32_t scale = *(const volatile uint16_t *)(uintptr_t)OPD_SCALE_B2C_VA;
     if (scale < 16u || scale > 1024u) {
         scale = OPD_SCALE_NOMINAL;
+    }
+
+    /* Phase 2 Spot Meter + Gray-Card WB telemetry (runs on ALL LiveView screens, even histogram OFF!) */
+    {
+        uint32_t cx = x_size >> 1;
+        uint32_t cy = y_size >> 1;
+        uint32_t ssum = (uint32_t)smap[(cy - 1u) * x_size + (cx - 1u)]
+                      + (uint32_t)smap[(cy - 1u) * x_size + cx]
+                      + (uint32_t)smap[cy * x_size + (cx - 1u)]
+                      + (uint32_t)smap[cy * x_size + cx];
+        uint8_t s_ire = (uint8_t)smap_to_ire((ssum + 2u) >> 2, scale);
+        uint8_t s_flg = 1u;
+        uint16_t sc[4] = {0u, 0u, 0u, 0u};
+        /* 4.51 safe: do not dereference unverified msaout SA offset on CP LiveView path. */
+        uint16_t swb[3] = {0x1000u, 0x1000u, 0x1000u};
+        uintptr_t wbp = *(const volatile uint32_t *)(uintptr_t)CP_WB_ROOT_PTR_VA;
+        if (wbp >= 0x00100000u && wbp < 0xf0000000u && (wbp & 3u) == 0u) {
+            uint16_t wr = *(const volatile uint16_t *)(wbp + 0x20u);
+            uint16_t wg = *(const volatile uint16_t *)(wbp + 0x22u);
+            uint16_t wb = *(const volatile uint16_t *)(wbp + 0x24u);
+            if (wr >= 1u && wr < 0x8000u && wg >= 1u && wg < 0x8000u && wb >= 1u && wb < 0x8000u) {
+                swb[0] = wr; swb[1] = wg; swb[2] = wb;
+                s_flg |= 4u;
+            }
+        }
+        uint32_t sq = s->spot_seq;
+        __atomic_store_n(&s->spot_seq, sq + 1u, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_ACQ_REL);
+        s->spot_ire = s_ire;
+        s->spot_flags = s_flg;
+        for (uint32_t k = 0u; k < 4u; ++k) s->spot_c[k] = sc[k];
+        for (uint32_t k = 0u; k < 3u; ++k) s->spot_wb[k] = swb[k];
+        __atomic_store_n(&s->spot_seq, sq + 2u, __ATOMIC_RELEASE);
+    }
+
+    if (*(const volatile uint32_t *)(uintptr_t)VFX_HIST_CONT_VA == 0u
+        && *(const volatile uint32_t *)(uintptr_t)VFX_HIST_DONE_CB_VA == 0u) {
+        if (__atomic_load_n(&s->slot_seq[0], __ATOMIC_RELAXED) != 0u
+            || __atomic_load_n(&s->slot_seq[1], __ATOMIC_RELAXED) != 0u) {
+            __atomic_store_n(&s->slot_seq[0], 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&s->slot_seq[1], 0u, __ATOMIC_RELEASE);
+        }
+        return;
     }
 
     uint32_t x0 = 0u;

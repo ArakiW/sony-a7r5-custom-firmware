@@ -13,17 +13,27 @@ r5ss_cp_guard_original:
 .section .text.r5ss_guard_dispatch,"ax",%progbits
 .global r5ss_cp_guard_consume
 .global r5ss_cp_guard_cleanup
+.global r5ss_cp_guard_pin
 .thumb_func
 r5ss_cp_guard_consume:
  ldr r3,=r5_cp_stage413_consume
  ldr r2,=r5ss_cp_extended_consume
  b 1f
 .thumb_func
+r5ss_cp_guard_pin:
+ ldr r3,=0x19904d
+ ldrb r2,[r1,#2]
+ cmp r2,#4
+ bne .Ldispatch
+ ldr r2,=r5ss_cp_focus_pin_hook
+ b 1f
+.thumb_func
 r5ss_cp_guard_cleanup:
  ldr r2,=0x10a66e0
  ldrb r2,[r2,#2]
- cmp r2,#17
- bne .Lguard_original
+ subs r2,#17
+ cmp r2,#1
+ bhi .Lguard_original
  ldr r2,=r5ss_cp_completion_hook
  ldr r3,=r5ss_cp_guard_original
 1:
@@ -33,6 +43,6 @@ r5ss_cp_guard_cleanup:
  pop {r0-r4,lr}
  it eq
  moveq r3,r2
- .Ldispatch:
+.Ldispatch:
  bx r3
  .ltorg

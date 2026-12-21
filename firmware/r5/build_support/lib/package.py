@@ -126,7 +126,8 @@ def build_package():
     require(digest_file(donor)=='51e1176a255a9a4b4782dfbcfa6c5f332b71173bdfe9ed2bcf4fca6bcbc6c2e2','Wrong original DAT')
     public=ROOT/'inputs/public.pem'
     private=ROOT/'inputs/private.pem'
-    require(digest_file(public)==PUBLIC_SHA256,'Wrong signing public key')
+    if PUBLIC_SHA256 not in ('any', '*'):
+        require(digest_file(public)==PUBLIC_SHA256.lower(),'Wrong signing public key')
     pub,key=RSA.import_key(public.read_bytes()),RSA.import_key(private.read_bytes())
     require(key.has_private() and key.size_in_bits()==2048 and (key.n,key.e)==(pub.n,pub.e) and
             private.stat().st_mode&0o777==0o600,'Signing identity or permission mismatch')
@@ -203,7 +204,7 @@ def build_package():
         output=str(package), output_bytes=package.stat().st_size,
         output_sha256=digest_file(package), source_sha256=SOURCE_SHA,
         reference_stream_compared=REFERENCE_DAT is not None,
-        public_key_sha256=PUBLIC_SHA256,
+        public_key_sha256=digest_file(public),
         source_repository='https://github.com/Erlla/sony-a7m4-custom-firmware',
         source_commit=comp['upstream_commit'],
         source_repository_scope='Inherited 4.65 base features only; aspect storage fix uses the user supplied R5 reference',

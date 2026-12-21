@@ -8,6 +8,9 @@
 #define R5SS_SNAPSHOT_REQUEST 1u
 #define R5SS_SNAPSHOT_RETIRE_QUERY 2u
 #define R5SS_SNAPSHOT_GAIN_BIND 3u
+#define R5SS_SNAPSHOT_FOCUS_REQUEST 4u
+#define R5SS_SNAPSHOT_FOCUS_BIND 5u
+#define R5SS_SNAPSHOT_FOCUS_UNBIND 6u
 #define R5SS_SNAPSHOT_ACK 0x81u
 #define R5SS_SNAPSHOT_REQUEST_BYTES 32u
 #define R5SS_SNAPSHOT_REPLY_BYTES 192u
@@ -17,7 +20,9 @@
 enum {
  R5SS_SNAP_O_CLASS=0,R5SS_SNAP_O_VERSION=1,R5SS_SNAP_O_OP=2,
  R5SS_SNAP_O_LENGTH=3,R5SS_SNAP_O_MAGIC=4,R5SS_SNAP_O_SERIAL=8,
- R5SS_SNAP_O_EPOCH=12,R5SS_SNAP_O_BASELINE_SEQUENCE=16,R5SS_SNAP_O_CRC=28,
+ R5SS_SNAP_O_EPOCH=12,R5SS_SNAP_O_BASELINE_SEQUENCE=16,
+ R5SS_SNAP_O_PENDING18_BEFORE=16,R5SS_SNAP_O_PENDING18_AFTER=20,
+ R5SS_SNAP_O_CRC=28,
  R5SS_SNAP_O_BUSY_MASK=32,R5SS_SNAP_O_CHANGED_MASK=36,
  R5SS_SNAP_O_STABLE=40,R5SS_SNAP_O_OBSERVED_IDLE=44,
  R5SS_SNAP_O_RETIREMENT=48,R5SS_SNAP_O_INITIAL_REJECTS=52,
@@ -32,15 +37,12 @@ enum {
 };
 /* OP3 uses16/20/24 as physicalLo/physicalHi/encodedBytes. A stable matching
  * native descriptor with no actor/MMIO/pending17 ownership binds tag+serial;
- * reply184 is its acceptance flag. OP1/OP2 retain their original semantics. */
-/* OP1 observes only. OP2 is guarded by the original6549DC completion witness:
- * exactly one native kind17 Start is outstanding; AP reads the baseline before
- * synchronous Start, then awaits completion advance and native actor cleanup.
- * AP MUST NOT treat OBSERVED_IDLE or STABLE as RETIRED. No boot proof is added. */
+ * reply184 is its acceptance flag. OP1/OP2 retain their original semantics.
+ * OP4/OP5/OP6 mirror OP1/OP3 + atomic unbind for private focus kind18.
+ * Reply offsets 16/20 report pending18_before/after in every ACK so kind17
+ * admission can cleanly preempt active kind18 without an extra round-trip. */
 enum { R5SS_RETIREMENT_UNKNOWN=0,R5SS_RETIREMENT_RETIRED=1,
        R5SS_RETIREMENT_BUSY=2 };
-/* Read-only initial-registration diagnostics. These are not playback policy
- * or a CP cold-boot witness. INITIAL_OWNER_SAFE is true exactly when zero. */
 enum { R5SS_INITIAL_REGISTRY_BEFORE=1u<<0,R5SS_INITIAL_REGISTRY_AFTER=1u<<1,
        R5SS_INITIAL_DESCRIPTOR=1u<<2,R5SS_INITIAL_EXISTS17=1u<<3,
        R5SS_INITIAL_LOOKUP17=1u<<4,R5SS_INITIAL_PENDING17=1u<<5,

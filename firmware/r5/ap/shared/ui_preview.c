@@ -2,6 +2,7 @@
  * and the shared r5_aspect full-epoch API. No file I/O, traces or model pointers
  * retained across unlock; drawing uses scalar snapshots only. */
 #include "ui_preview.h"
+#include "r5_pro_tools.h"
 
 extern void r5_ui_native_guide_producer(void *, void *, void *, const void *);
 extern void r5_ui_native_guide_body(void *, void *, void *, const void *);
@@ -10,14 +11,47 @@ extern void r5_ui_original_guide_destroy(void *);
 extern unsigned r5_ui_original_guide_model_0(void *, unsigned);
 extern unsigned r5_ui_original_guide_model_1(void *, unsigned);
 extern void r5_ui_native_guide_rect(void *, unsigned, unsigned, const r5_ui_rect *, unsigned);
+extern void r5_ui_native_widget_mode(void *, unsigned);
 extern void r5_ui_native_model_lock(void *);
 extern void r5_ui_native_model_unlock(void *);
 extern const uint32_t *r5_ui_native_model_x(void), *r5_ui_native_model_y(void), *r5_ui_native_model_w(void), *r5_ui_native_model_h(void);
 extern const uint32_t *r5_ui_native_model_route(void), *r5_ui_native_model_format(void), *r5_ui_native_model_direction(void), *r5_ui_native_model_mapping(void);
 extern const uint32_t *r5_ui_native_model_mode(void), *r5_ui_native_model_aspect(void);
 extern unsigned r5_ui_native_sprite_image(const void *);
+extern void r5_ui_native_gui_tick_orig(void);
+extern void r5_ui_native_request_present_draw(void);
 
 void *r5_ui_guide_cookie;
+static uint32_t g_pro_gui_tick_rev;
+static uint32_t g_pro_gui_was_active;
+static uint32_t g_ui_diag_produce_cnt;
+static uint32_t g_ui_diag_update_cnt;
+static uint32_t g_ui_diag_tick_fires;
+
+void r5_ui_gui_tick(void) {
+    r5_ui_native_gui_tick_orig();
+    uint32_t rev = r5_pro_overlay_revision();
+    if (rev != g_pro_gui_tick_rev) {
+        uint32_t active = (uint32_t)r5_pro_any_overlay_active();
+        g_pro_gui_tick_rev = rev;
+        if (active || g_pro_gui_was_active) {
+            g_pro_gui_was_active = active;
+            __atomic_fetch_add(&g_ui_diag_tick_fires, 1u, __ATOMIC_RELEASE);
+            r5_ui_native_request_present_draw();
+        }
+    }
+}
+
+void r5_ui_get_diag(uint32_t out[6]) {
+    uint32_t draw[3];
+    r5_ui_draw_get_diag(draw);
+    out[0] = __atomic_load_n(&g_ui_diag_produce_cnt, __ATOMIC_ACQUIRE);
+    out[1] = __atomic_load_n(&g_ui_diag_update_cnt, __ATOMIC_ACQUIRE);
+    out[2] = draw[0];
+    out[3] = __atomic_load_n(&g_ui_diag_tick_fires, __ATOMIC_ACQUIRE);
+    out[4] = draw[1];
+    out[5] = draw[2];
+}
 static uint32_t get32(const void *p, unsigned off) { return *(const uint32_t *)((const unsigned char *)p + off); }
 static void put32(void *p, unsigned off, uint32_t value) { *(uint32_t *)((unsigned char *)p + off) = value; }
 static void *getptr(const void *p, unsigned off) { return *(void * const *)((const unsigned char *)p + off); }
@@ -33,14 +67,16 @@ static unsigned guide_model(void *presenter, unsigned row, unsigned page) {
     unsigned allowed = page ? r5_ui_original_guide_model_1(presenter, row) :
                               r5_ui_original_guide_model_0(presenter, row);
     uint32_t selected = r5_aspect_token();
-    if (allowed || row != (page ? 3u : 4u) || !r5_ui_selection_id(selected) ||
+    int pro_on = r5_pro_any_overlay_active();
+    if (allowed || row != (page ? 3u : 4u) || (!r5_ui_selection_id(selected) && !pro_on) ||
         get32(presenter, page ? 0x478c0 : 0x4ff14) != 16) return allowed;
     unsigned char *parameters = getptr(presenter, page ? 0x1e0 : 0x270);
     if (!parameters || get32(parameters, row * 16) != 61) return allowed;
     unsigned char *parameter = getptr(parameters, row * 16 + 8);
     struct r5_ui_guide_slot *s = guide(parameter);
     if (!s || s < r5_ui_guides + page * 6 || s >= r5_ui_guides + (page + 1) * 6 ||
-        !s->token || s->token != selected || !parameter[0x44]) return allowed;
+        !parameter[0x44]) return allowed;
+    if (!pro_on && (!s->token || s->token != selected)) return allowed;
     return 1;
 }
 unsigned r5_ui_guide_model_0(void *presenter, unsigned row) { return guide_model(presenter, row, 0); }
@@ -60,37 +96,99 @@ void r5_ui_guide_produce(void *context, void *parameter, void *changed, const vo
     struct r5_ui_guide_slot *s = guide(parameter);
     uint32_t selected = r5_aspect_token(), generation = s ? s->generation : 0;
     if (s) s->token = 0;
-    if (!s || !r5_ui_selection_id(selected) || get32(snapshot, 0x24d8) != 2 || get32(snapshot, 0x24b0) != 0) {
+    uint32_t disp_mode = get32(snapshot, 0x24d8);
+    int has_aspect = (r5_ui_selection_id(selected) != 0u) &&
+                     disp_mode == 2u && get32(snapshot, 0x24b0) == 0u;
+    int has_pro = r5_pro_any_overlay_active() && (disp_mode == 2u || disp_mode == 4u);
+    if (!s || (!has_aspect && !has_pro)) {
         r5_ui_native_guide_producer(context, parameter, changed, snapshot); return;
     }
     void *previous = r5_ui_guide_cookie; r5_ui_guide_cookie = parameter;
     r5_ui_native_guide_body(context, parameter, changed, snapshot);
     r5_ui_guide_cookie = previous;
-    if (s->parameter != parameter || s->generation != generation || r5_aspect_token() != selected ||
-        !((unsigned char *)parameter)[0x44]) return;
-    ((unsigned char *)parameter)[0x2c] = 1;
-    put32(parameter, 0x4c, 15); /* Native full-opacity color level. */
-    s->route = get32(snapshot, 0x25c0); s->format = get32(snapshot, 0x25e0); s->token = selected;
+    if (s->parameter != parameter || s->generation != generation) return;
+    unsigned char *par = (unsigned char *)parameter;
+    if (!par[0x44] && has_pro) {
+        /* Aspect != 3:2, Movie mode, or native cleared [par+0x44]: populate live viewport from snapshot */
+        uint32_t vx = get32(snapshot, 0x2500), vy = get32(snapshot, 0x2520);
+        uint32_t vw = get32(snapshot, 0x2540), vh = get32(snapshot, 0x2560);
+        if (vw > 16u && vh > 16u && vx + vw <= 640u && vy + vh <= 480u) {
+            put32(par, 0x30, vx); put32(par, 0x34, vy);
+            put32(par, 0x38, vw); put32(par, 0x3c, vh);
+            par[0x46] = (get32(snapshot, 0x2688) == 4u) ? 1u : 0u;
+            par[0x44] = 1u;
+        }
+    }
+    if (!par[0x44]) return;
+    par[0x2c] = 1;
+    put32(par, 0x4c, 15); /* Native full-opacity color level. */
+    s->route = get32(snapshot, 0x25c0); s->format = get32(snapshot, 0x25e0);
+    if (has_aspect && r5_aspect_token() == selected) s->token = selected;
+    if (has_pro) __atomic_fetch_add(&g_ui_diag_produce_cnt, 1u, __ATOMIC_RELEASE);
 }
 
 void r5_ui_guide_update(void *owner) {
-    r5_ui_original_guide_update(owner);
     unsigned char *parameter = (unsigned char *)owner + 0x1d8;
     struct r5_ui_guide_slot *s = guide(parameter);
+    unsigned slot_idx = s ? (unsigned)(s - r5_ui_guides) : 12u;
     uint32_t selected = r5_aspect_token();
-    if (!s || !s->token || s->token != selected || !r5_ui_selection_id(selected) ||
-        !parameter[0x2c] || !parameter[0x44]) return;
-    r5_ui_preview snapshot = {.viewport = {get32(parameter, 0x30), get32(parameter, 0x34),
-        get32(parameter, 0x38), get32(parameter, 0x3c)}, .plane_width = 640, .plane_height = 480};
-    r5_ui_rect bars[2], zero = {0, 0, 0, 0};
-    /* Native Guide::setRect performs its own direction/mapping transform. */
-    if (!pixels(&snapshot, s->route, s->format) || !r5_ui_preview_bars(&snapshot, r5_ui_selection_id(selected), bars)) return;
-    if (r5_aspect_token() != selected || s->token != selected) return;
-    for (unsigned i = 0; i < 8; ++i)
-        r5_ui_native_guide_rect(owner, i, i < 2, i < 2 ? bars + i : &zero, i < 2 ? 0x02094052u : ~0u);
+    int has_aspect = (s && s->token && s->token == selected && r5_ui_selection_id(selected) &&
+                      parameter[0x2c] && parameter[0x44]);
+    int has_pro = (s && r5_pro_any_overlay_active() && parameter[0x2c] && parameter[0x44]);
+
+    if (!has_pro) {
+        if (slot_idx < 12u) r5_ui_destroy_pro_slot(owner, slot_idx);
+        r5_ui_original_guide_update(owner);
+        if (!has_aspect) return;
+        r5_ui_preview snapshot = {.viewport = {get32(parameter, 0x30), get32(parameter, 0x34),
+            get32(parameter, 0x38), get32(parameter, 0x3c)}, .plane_width = 640, .plane_height = 480};
+        r5_ui_rect bars[2], zero = {0, 0, 0, 0};
+        if (!pixels(&snapshot, s->route, s->format) || !r5_ui_preview_bars(&snapshot, r5_ui_selection_id(selected), bars)) return;
+        if (r5_aspect_token() != selected || s->token != selected) return;
+        for (unsigned i = 0; i < 8; ++i)
+            r5_ui_native_guide_rect(owner, i, i < 2, i < 2 ? bars + i : &zero, i < 2 ? 0x02094052u : ~0u);
+        return;
+    }
+
+    /* Pro Tools active: avoid calling original_guide_update so children 6 & 7 keep
+     * their expanded GPU texture & 256-rect Sprite intact. Always clear unused 0..5 when !has_aspect. */
+    __atomic_fetch_add(&g_ui_diag_update_cnt, 1u, __ATOMIC_RELEASE);
+    r5_ui_native_widget_mode(owner, 2u);
+    r5_ui_rect vp = {(int32_t)get32(parameter, 0x30), (int32_t)get32(parameter, 0x34),
+                     (int32_t)get32(parameter, 0x38), (int32_t)get32(parameter, 0x3c)};
+    r5_ui_rect zero = {0, 0, 0, 0};
+    if (has_aspect) {
+        r5_ui_preview snapshot = {.viewport = vp, .plane_width = 640, .plane_height = 480};
+        r5_ui_rect bars[2];
+        if (pixels(&snapshot, s->route, s->format) && r5_ui_preview_bars(&snapshot, r5_ui_selection_id(selected), bars)) {
+            for (unsigned i = 0; i < 6; ++i)
+                r5_ui_native_guide_rect(owner, i, i < 2, i < 2 ? bars + i : &zero, i < 2 ? 0x02094052u : ~0u);
+        }
+    } else {
+        for (unsigned i = 0; i < 6; ++i)
+            r5_ui_native_guide_rect(owner, i, 0u, &zero, ~0u);
+    }
+
+    /* Query exact orientation & selfie-flip state matching Guide::setRect (0x182da6c..0x182da90) */
+    unsigned dir = 0u;
+    unsigned flip = ((const unsigned char *)owner)[0x21eu];
+    void * const *vt = *(void * const * const *)owner;
+    if (vt) {
+        typedef unsigned (*vfn_u)(void *);
+        vfn_u is_rot_fn = (vfn_u)vt[0x190u / sizeof(void *)];
+        vfn_u get_dir_fn = (vfn_u)vt[0x1a0u / sizeof(void *)];
+        if (is_rot_fn && get_dir_fn && (is_rot_fn(owner) & 0xffu)) {
+            dir = get_dir_fn(owner);
+        }
+    }
+    r5_ui_draw_pro_overlays(owner, slot_idx, &vp, dir, flip);
 }
+
 void r5_ui_guide_destroy(void *owner) {
-    r5_ui_guide_unregister(owner); r5_ui_original_guide_destroy(owner);
+    struct r5_ui_guide_slot *s = guide((unsigned char *)owner + 0x1d8);
+    if (s) r5_ui_destroy_pro_slot(owner, (unsigned)(s - r5_ui_guides));
+    r5_ui_guide_unregister(owner);
+    r5_ui_original_guide_destroy(owner);
 }
 
 void r5_ui_page_draw(void *presenter, unsigned page) {

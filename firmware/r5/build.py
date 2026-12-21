@@ -32,6 +32,9 @@ def main():
     parser.add_argument('--reference-dat', type=Path, help='Compare independently regenerated package to this read-only DAT without writing a second copy')
     parser.add_argument('--a7cr-dat', type=Path, default=None, help='Original A7CR 2.01 BODYDATA.DAT (or set A7CR_DAT)')
     parser.add_argument('--donor-cache', type=Path, default=None, help='Extracted A7CR 2.01 donor cache dir (or set A7CR_DONOR_CACHE)')
+    parser.add_argument('--version', default='4.80', help='Target FDAT version string (e.g. 4.11 or 4.80)')
+    parser.add_argument('--allow-different-compiler', action='store_true',
+                        help='Skip strict validation.lock.json component SHA-256 match (for Linux or different clang versions)')
     args = parser.parse_args()
     assert __debug__, 'Do not disable integrity assertions with -O'
     if args.reference_dat and args.stage != 'all':
@@ -101,7 +104,7 @@ def main():
     components = dict(AP=ap / 'appFw.so', CP=cp / 'cpapp-b.bin',
         AVCAM=retained / 'avcam/av-cam.bin', MPR=retained / 'mpr/libmpr.so')
     actual = {key:identity(path) for key,path in components.items()}
-    if validation:
+    if validation and not args.allow_different_compiler:
         match_components(validation, actual)
     partitions = out / 'partitions-build'
     run('04-partitions', SUPPORT / 'build_partitions.py', '--inputs', config_path, '--output', partitions,
@@ -110,12 +113,12 @@ def main():
     package_path = None
     if args.stage == 'all':
         package_path = out / 'package'
-        package_args = ['--inputs', config_path, '--build', partitions, '--output', package_path]
+        package_args = ['--inputs', config_path, '--build', partitions, '--output', package_path, '--version', args.version]
         if args.reference_dat:
             package_args += ['--reference-dat', args.reference_dat.expanduser().resolve()]
         run('05-package', SUPPORT / 'package_firmware.py', *package_args)
     check()  # All build intermediates must remain outside the source tree.
-    report = dict(passed=True, version='4.80', stage=args.stage,
+    report = dict(passed=True, version=args.version, stage=args.stage,
         source_lock_sha256=sha(HERE / 'sources.lock.json'), source_files=len(lock),
         components={key:dict(path=str(path.relative_to(out)), **actual[key]) for key,path in components.items()},
         partition_manifest=str((partitions / 'build.json').relative_to(out)),

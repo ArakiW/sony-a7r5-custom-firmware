@@ -83,5 +83,5 @@ dimensions:
 pool_release:
  b.w native_pool_release
 raw_exif:
- ldr pc,=0xade83d
+ b.w native_raw_exif
 .ltorg

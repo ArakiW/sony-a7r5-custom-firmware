@@ -15,13 +15,13 @@ from strict_ap_link import link,align,branch
 from elftools.elf.elffile import ELFFile
 from menu_parent423 import patch_menu_parent
 from patch_fn434 import apply_fn_patch
-RX,RW=0x8e90000,0x8eb0000
-CAPACITY=0x20000
-EXTRA_RX,EXTRA_BYTES=0x16d3bb8,22368
+RX,RW=0x8e90000,0x8ee0000
+CAPACITY=0x50000
+EXTRA_RX,EXTRA_BYTES=0x16d3c60,22200
 CREATE=(0x1db602c,0x1d0ae64,0x1da5d24,0x1d0bc64,0x1df4e50,0x1d0bb84,0x1d9ba18,0x1d1574c,0x1e179e0,0x1d15664)
 DRAW=(0x1db648c,0x1da61f8,0x1df5600)
 STARTUP_HOOKS=[('startup',0x18012e4,'60a26e39'),('initial',0x34dae68,'60c21091'),('completed',0x34e5140,'60c21091'),('media',0x33c3cd4,'a003168b'),('inbound',0x3554d4c,'20008052'),('power',0x35b2a78,'fd7bbba9')]
-PLAYBACK=[(0x2dbf3b0,'aspect_native_still_size',False,'fd7bbfa9'),(0x23de638,'aspect_playback_badge',False,'00008012'),(0x23dfa30,'aspect_playback_pixels',False,'031c8252'),(0x30c6f1c,'aspect_playback_zoom_map',True,branch(0x30c6f1c,0x2dbf7f0,True).hex()),(0x249069c,'aspect_playback_zoom_policy',False,'020c80b9'),(0x2492230,'aspect_playback_zoom_domain',False,'f30b40f9')]
+PLAYBACK=[(0x2dbf3b0,'aspect_native_still_size',False,'fd7bbfa9'),(0x23de638,'aspect_playback_badge',False,'00008012'),(0x23de6b8,'r5_uhdr_playback_badge',False,'00008012'),(0x23dfa30,'aspect_playback_pixels',False,'031c8252'),(0x30c6f1c,'aspect_playback_zoom_map',True,branch(0x30c6f1c,0x2dbf7f0,True).hex()),(0x249069c,'aspect_playback_zoom_policy',False,'020c80b9'),(0x2492230,'aspect_playback_zoom_domain',False,'f30b40f9')]
 def digest(raw):return hashlib.sha256(raw).hexdigest()
 def layout_header(raw,elf,out):
     report=json.loads((HERE/'contracts/ui-layout.json').read_text());assert report['passed']
@@ -48,26 +48,32 @@ def main():
     raw=baseline.read_bytes();elf=ELFFile(io.BytesIO(raw));assert elf['e_phnum']==6
     native=json.loads((HERE/'contracts/native.json').read_text());native.update(layout_header(raw,elf,objects_dir))
     manifest=json.loads((HERE/'shared_sources.json').read_text())
-    main_sources=[HERE/name for name in ['r5_filter_file.c','r5_filter_store.c','r5_filter_runtime.c','r5_filter_boot.c','r5_runtime_session.c','r5_filter_dispatch.c','r5_lenswb.c','job.c']]
+    main_sources=[HERE/name for name in ['r5_filter_file.c','r5_filter_store.c','r5_filter_runtime.c','r5_filter_boot.c','r5_runtime_session.c','r5_filter_dispatch.c','r5_lenswb.c','r5_pro_tools.c','r5_stack_runtime.c','job.c']]
     main_sources += [HERE/'shared'/name for name in manifest['main']if name!='r5_sound_menu437.c']
+    main_sources += [HERE/'shared/r5_uhdr_engine.c', HERE/'shared/r5_uhdr_badge.S']
+    uhdr_runtime=HERE/'r5_uhdr_runtime.c'
     sound_menu=HERE/'shared/r5_sound_menu437.c'
     sound_sources=[HERE/'shared'/name for name in manifest['sound']]
     amalgam=objects_dir/'sound_all.c';amalgam.write_text(''.join('#include "'+str(s.resolve())+'"\n'for s in sound_sources))
-    sources=main_sources+[sound_menu,amalgam];objects=[];commands=[]
+    sources=main_sources+[uhdr_runtime,sound_menu,amalgam];objects=[];commands=[]
+    fast_engines = {'r5_uhdr_engine.c'}
     for source in sources:
         obj=objects_dir/(source.stem+('_asm'if source.suffix=='.S'else'')+'.o')
-        cmd=['clang','--target=aarch64-none-elf','-Oz','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-ffunction-sections','-fdata-sections','-mno-outline-atomics','-mllvm','-enable-machine-outliner=always','-mllvm','-machine-outliner-reruns=2','-mllvm','-enable-merge-functions','-fno-jump-tables','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-I',str(HERE),'-I',str(HERE.parent/'common'),'-I',str(HERE/'shared'),'-I',str(objects_dir)]
+        if source.name in fast_engines:
+            cmd=['clang','--target=aarch64-none-elf','-O2','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-ffunction-sections','-fdata-sections','-mno-outline-atomics','-fno-jump-tables','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-I',str(HERE),'-I',str(HERE.parent/'common'),'-I',str(HERE/'shared'),'-I',str(objects_dir)]
+        else:
+            cmd=['clang','--target=aarch64-none-elf','-Oz','-ffreestanding','-fno-builtin','-fno-stack-protector','-fno-unwind-tables','-fno-asynchronous-unwind-tables','-ffunction-sections','-fdata-sections','-mno-outline-atomics','-mllvm','-enable-machine-outliner=always','-mllvm','-machine-outliner-reruns=2','-mllvm','-enable-merge-functions','-fno-jump-tables','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-I',str(HERE),'-I',str(HERE.parent/'common'),'-I',str(HERE/'shared'),'-I',str(objects_dir)]
         if source.suffix!='.S':cmd+=['-std=c11']
-        if source.suffix=='.c' and source.name not in ['r5_stage411_hooks.c','ui_draw.c']:cmd+=['-mgeneral-regs-only']
+        if source.suffix=='.c' and source.name not in ['r5_stage411_hooks.c','ui_draw.c','r5_uhdr_engine.c']:cmd+=['-mgeneral-regs-only']
         if source in [sound_menu,amalgam]:cmd+=['-DR5SS_SHARED_MEMSET','-I',str(HERE/'shared/include')]
         if source==amalgam:cmd+=['-DR5SS_NATIVE_SHA256']
         cmd+=['-fstack-usage','-c',str(source),'-o',str(obj)]
         r=subprocess.run(cmd,capture_output=True,text=True);(objects_dir/(source.name+'.log')).write_text(r.stdout+r.stderr)
         if r.returncode:raise RuntimeError(source.name+'\n'+r.stderr)
         objects.append(obj);commands.append(cmd)
-    extra={};gc={};extra_objects=objects[-2:]
+    extra={};gc={};extra_objects=[objects[-3],objects[-2]]
     code,data,memory,symbols,relocations,sections=link(objects,RX,RW,bytes(align(8*56,16)),native,gc_objects=[objects[-1]],gc_report=gc,extra_rx_objects=extra_objects,extra_rx_base=EXTRA_RX,extra_rx_size=EXTRA_BYTES,extra_rx_output=extra,merge_strings=True)
-    assert not data and 0<memory<0x30000 and align(len(code),8)+22464+64<=CAPACITY,(len(code),len(data),memory)
+    assert not data and 0<memory<0x40000 and align(len(code),8)+22464+64<=CAPACITY,(len(code),len(data),memory)
     assert all(r['kind']!=257 for r in relocations)
     assert 'r5_filter_pt_native_get' not in symbols and 'r5_filter_pt_native_set' not in symbols
     assert not any(n.startswith(('r5_transfer_','r5_stage413_','r5_boot_','r5_stage411_probe','r5_filter_bank_'))for n in symbols)
@@ -98,6 +104,7 @@ def main():
     for i,va in enumerate(DRAW):patches[va]=dict(va=va,kind='BL',symbol='r5_ui_page_hook_'+str(i),before='40003fd6')
     for va,symbol,before in [(0x2146224,'r5_ui_guide_model_0','003c4191'),(0x2156e70,'r5_ui_guide_model_1','001c4191'),(0x182e138,'r5_ui_guide_update','fd7bbea9'),(0x182e1ac,'r5_ui_guide_destroy','fd7bbea9'),(0x240de2c,'r5_ui_guide_show',struct.pack('<I',0x35000000|(((0x240db10-0x240de2c)//4)&0x7ffff)<<5).hex())]:patches[va]=dict(va=va,kind='B',symbol=symbol,before=before)
     for va in [0x1d9bb74,0x1e17b1c]:patches[va]=dict(va=va,kind='BL',symbol='r5_ui_guide_produce',before=branch(va,0x240dae0,True).hex())
+    patches[0x18021b4]=dict(va=0x18021b4,kind='BL',symbol='r5_ui_gui_tick',before=branch(0x18021b4,0x3694678,True).hex())
     for va,symbol,bl,before in PLAYBACK:assert va not in patches;patches[va]=dict(va=va,kind='BL'if bl else'B',symbol=symbol,before=before)
     for row in patches.values():
         va=row['va'];after=branch(va,symbols[row['symbol']],row['kind']=='BL')if row['kind']in ['B','BL']else bytes.fromhex(row['after']);edit(off(va),after,bytes.fromhex(row['before']),row.get('reason',row.get('symbol','')))
@@ -109,17 +116,29 @@ def main():
         edit(rel['sh_offset']+i*24+16,struct.pack('<q',symbols[row['symbol']]),struct.pack('<q',addend),row['symbol'])
     audit=dict(rx=RX,rw=RW,rx_bytes=len(code),bss_bytes=memory,symbols=symbols,relocations=relocations,sections=sections)
     image,rows,menu_report=patch_menu_parent(image,rxfile,code,audit,rx_capacity=CAPACITY);changes+=rows
-    plt=elf.get_section_by_name('.rela.plt');assert EXTRA_RX==plt['sh_addr']+96 and EXTRA_BYTES==plt['sh_size']-96
-    edit(plt['sh_offset']+96,extra['data'])
-    # Preserve native secondary identity for registered private menu IDs.
+    plt=elf.get_section_by_name('.rela.plt');assert EXTRA_RX==plt['sh_addr']+264 and EXTRA_BYTES==plt['sh_size']-264
+    edit(plt['sh_offset']+264,extra['data'])
+    # Preserve native secondary identity for registered private menu IDs (0x635..0x640).
     at=align(menu_report['final_rx_bytes'],16);wrapper=RX+at;entry=0x1bd2020
-    delta=(0x5959000//4096)-((wrapper+40)//4096);assert -(1<<20)<=delta<(1<<20)
+    delta=(0x5959000//4096)-((wrapper+20)//4096);assert -(1<<20)<=delta<(1<<20)
     adrp=0x90000000|((delta&3)<<29)|(((delta>>2)&0x7ffff)<<5)
-    secondary=struct.pack('<10I',0x7100003f|(0x635<<10),0x540000e0,0x7100003f|(0x636<<10),0x540000a0,0x7100003f|(0x637<<10),0x54000060,0x7100003f|(0x638<<10),0x54000061,0x2a0103e0,0xd65f03c0)+struct.pack('<I',adrp)+branch(wrapper+44,entry+4)
-    # Whitelist private MID 0x635 in Still/Movie Fn BK4 slot validator (apid 0x07ad..0x07c4)
-    # so firmware updates do not reset Custom Filter out of user Fn slots.
+    secondary=struct.pack('<5I',
+        0x51000029|(0x635<<10),  # sub w9, w1, #0x635
+        0x7100013f|(11<<10),     # cmp w9, #11  (0x635..0x640)
+        0x54000068,              # b.hi +12 (wrapper+20)
+        0x2a0103e0,              # mov w0, w1
+        0xd65f03c0               # ret
+    )+struct.pack('<I',adrp)+branch(wrapper+24,entry+4)
+    # Whitelist private Fn MIDs (0x635 and 0x63b..0x640) in Still/Movie Fn BK4 slot validator
+    # (apid 0x07ad..0x07c4) so firmware updates do not reset them out of user Fn slots.
     fn_val_at=align(at+len(secondary),16);fn_val_va=RX+fn_val_at;fn_val_orig=0x2905360
-    fn_slot_val=struct.pack('<2I',0x7100001f|(0x635<<10),0x54000040)+branch(fn_val_va+8,fn_val_orig,False)+struct.pack('<2I',0x52800020,0xd65f03c0)
+    fn_slot_val=struct.pack('<5I',
+        0x7100001f|(0x635<<10),  # +0x00: cmp w0, #0x635
+        0x540000a0,              # +0x04: b.eq +20 (+0x18)
+        0x51000009|(0x63b<<10),  # +0x08: sub w9, w0, #0x63b
+        0x7100013f|(5<<10),      # +0x0c: cmp w9, #5 (0x63b..0x640)
+        0x54000049,              # +0x10: b.ls +8  (+0x18)
+    )+branch(fn_val_va+20,fn_val_orig,False)+struct.pack('<2I',0x52800020,0xd65f03c0)
     final_rx_size=fn_val_at+len(fn_slot_val);assert final_rx_size<=CAPACITY
     edit(rxfile+at,secondary,bytes(len(secondary)),'secondary_mid_identity');edit(off(entry),branch(entry,wrapper),bytes.fromhex('20ec01f0'),'secondary_mid_hook')
     edit(rxfile+fn_val_at,fn_slot_val,bytes(len(fn_slot_val)),'fn_slot_val_0635')
@@ -144,7 +163,7 @@ def main():
     for x,y in zip(loads,loads[1:]):assert align(x['p_vaddr']+x['p_memsz'],65536)<=y['p_vaddr']
     for name in ['.dynsym','.dynstr','.init_array','.fini_array']:assert elf.get_section_by_name(name).data()==finalelf.get_section_by_name(name).data()
     (out/'appFw.so').write_bytes(image);(out/'runtime_rx.bin').write_bytes(code);(out/'runtime_extra_rx.bin').write_bytes(extra['data'])
-    save(out/'module_audit.json',dict(**audit,commands=commands,section_gc=gc,extra_rx_bytes=len(extra['data']),sources={str(p.relative_to(HERE)):sha(p)for p in sorted(set(main_sources+[sound_menu]+sound_sources))}))
+    save(out/'module_audit.json',dict(**audit,commands=commands,section_gc=gc,extra_rx_bytes=len(extra['data']),sources={str(p.relative_to(HERE)):sha(p)for p in sorted(set(main_sources+[uhdr_runtime,sound_menu]+sound_sources))}))
     save(out/'ap_build.json',dict(passed=True,version='4.79',sha256=digest(image),bytes=len(image),stock_recipe=baseline_report,reverse_to_baseline_exact=True,patches=changes,menu_parent=menu_report,fn=fn_report,rx_bytes=final_rx_size,bss_bytes=memory,all_features_linked_once=True,legacy_bank_flow_present=False,device_tested=False))
     print(json.dumps(dict(passed=True,version='4.79',AP_sha256=digest(image),bytes=len(image),rx_bytes=final_rx_size,bss_bytes=memory)))
 if __name__=='__main__':main()

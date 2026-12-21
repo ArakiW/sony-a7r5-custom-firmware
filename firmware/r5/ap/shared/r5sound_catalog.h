@@ -39,4 +39,8 @@ int r5sound_selection_load(const r5sound_storage *,const r5sound_catalog *,unsig
 int r5sound_selection_save(const r5sound_storage *,const r5sound_catalog *,unsigned);
 int r5sound_volume_load(const r5sound_storage *,unsigned *);
 int r5sound_volume_save(const r5sound_storage *,unsigned);
+int r5focus_selection_load(const r5sound_storage *,const r5sound_catalog *,unsigned *);
+int r5focus_selection_save(const r5sound_storage *,const r5sound_catalog *,unsigned);
+int r5focus_volume_load(const r5sound_storage *,unsigned *);
+int r5focus_volume_save(const r5sound_storage *,unsigned);
 #endif

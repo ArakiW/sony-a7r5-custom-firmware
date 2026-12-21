@@ -11,10 +11,25 @@ from elftools.elf.elffile import ELFFile
 from sound_menu_parent437 import patch_sound_group
 
 GROUP = 0x5053628
+IMGQ_GROUP = 0x504f9b8
+DRIVE_GROUP = 0x5050818
+ZEBRA_GROUP = 0x5053908
 MENU_ID = 0x635
+UHDR_MENU_ID = 0x63b
 LENSWB_MENU_ID = 0x638
+RF_MENU_ID = 0x63c
+SPOT_MENU_ID = 0x63d
+MEXP_MENU_ID = 0x63e
+FSTACK_MENU_ID = 0x63f
+PXSHIFT_MENU_ID = 0x640
 DESCRIPTOR = 'r5_filter_menu_descriptor'
+UHDR_DESCRIPTOR = 'r5_uhdr_menu_descriptor'
 LENSWB_DESCRIPTOR = 'r5_lenswb_menu_descriptor'
+RF_DESCRIPTOR = 'r5_rf_menu_descriptor'
+SPOT_DESCRIPTOR = 'r5_spot_menu_descriptor'
+MEXP_DESCRIPTOR = 'r5_mexp_menu_descriptor'
+FSTACK_DESCRIPTOR = 'r5_fstack_menu_descriptor'
+PXSHIFT_DESCRIPTOR = 'r5_pxshift_menu_descriptor'
 
 
 def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65536):
@@ -22,9 +37,17 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     elf = ELFFile(io.BytesIO(image))
     rx = module_audit['rx']
     descriptor = module_audit['symbols'][DESCRIPTOR]
+    uhdr_descriptor = module_audit['symbols'][UHDR_DESCRIPTOR]
     lenswb_descriptor = module_audit['symbols'][LENSWB_DESCRIPTOR]
+    rf_descriptor = module_audit['symbols'][RF_DESCRIPTOR]
+    spot_descriptor = module_audit['symbols'][SPOT_DESCRIPTOR]
+    mexp_descriptor = module_audit['symbols'][MEXP_DESCRIPTOR]
+    fstack_descriptor = module_audit['symbols'][FSTACK_DESCRIPTOR]
+    pxshift_descriptor = module_audit['symbols'][PXSHIFT_DESCRIPTOR]
     sound_descriptor = module_audit['symbols']['r5sound_menu_descriptor']
     volume_descriptor = module_audit['symbols']['r5sound_volume_descriptor']
+    focus_descriptor = module_audit['symbols']['r5focus_menu_descriptor']
+    focus_volume_descriptor = module_audit['symbols']['r5focus_volume_descriptor']
     rela = elf.get_section_by_name('.rela.dyn')
     plt = elf.get_section_by_name('.rela.plt')
     assert rela['sh_entsize'] == plt['sh_entsize'] == 24
@@ -51,27 +74,67 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
             if segment['p_type'] == 'PT_LOAD' and segment['p_vaddr'] <= va < segment['p_vaddr']+segment['p_filesz']:
                 return segment['p_offset']+va-segment['p_vaddr']
         raise ValueError(hex(va))
+    # 1. Color/Tone (gid=21, 0x5053628): insert 0x635 (自定义滤镜), 0x63b (机内 Ultra HDR), 0x63e (多重曝光(叠图))
     group_file = file_at(GROUP)
     assert struct.unpack_from('<I', image, group_file+8)[0] == 7
     parent = bytes(image[group_file:group_file+0x2e0])
     old_records = [parent[16+i*24:16+(i+1)*24] for i in range(7)]
     assert [struct.unpack_from('<Q', r)[0] for r in old_records] == [0x1f1,0x1f2,0x1f3,0x1f4,0x1f5,0x1f6,0x1f9]
-    assert parent[16+7*24:16+8*24] == bytes(24)
+    assert parent[16+7*24:16+10*24] == bytes(72)
     new_records = old_records[:2]+[
         struct.pack('<3Q', MENU_ID, descriptor, 0),
+        struct.pack('<3Q', UHDR_MENU_ID, uhdr_descriptor, 0),
+        struct.pack('<3Q', MEXP_MENU_ID, mexp_descriptor, 0),
     ]+old_records[2:]
-    patch(group_file+8, struct.pack('<I',8))
+    patch(group_file+8, struct.pack('<I',10))
     patch(group_file+16, b''.join(new_records))
     moved = []
     move_lo, move_hi = GROUP+16+2*24, GROUP+16+7*24
     for i, (address, info, addend) in enumerate(old_relas):
         if move_lo <= address < move_hi:
             assert info == 1027
-            patch(rela['sh_offset']+i*24, struct.pack('<QQq', address+24, info, addend))
-            moved.append(dict(before=hex(address), after=hex(address+24), addend=hex(addend)))
+            patch(rela['sh_offset']+i*24, struct.pack('<QQq', address+72, info, addend))
+            moved.append(dict(before=hex(address), after=hex(address+72), addend=hex(addend)))
     assert len(moved) == 5
-    # Insert 0x638 (副厂矫正) into 镜头补偿 submenu (0x0585ad88) right below 失真补偿 (0xba),
-    # shifting 呼吸补偿 (0xbb, desc 0x05882c48) from index 3 to index 4.
+    # 2. Image Quality/Rec (gid=0, 0x504f9b8): replace hidden R5 slot[24] (0x0b0, directly below 0x0af APS-C) with 0x63c (旁轴亮线模式),
+    #    reusing slot[24]'s existing .rela.dyn entry (0x504fc18 -> 0x504fc10) so count stays 30 and 0 net new RELAs!
+    imgq_file = file_at(IMGQ_GROUP)
+    assert struct.unpack_from('<I', image, imgq_file+8)[0] == 30
+    assert struct.unpack_from('<3Q', image, imgq_file+16+23*24)[0] == 0x0af
+    assert struct.unpack_from('<3Q', image, imgq_file+16+24*24) == (0x0b0, 0, 0x588f1b0)
+    patch(imgq_file+16+24*24, struct.pack('<3Q', RF_MENU_ID, rf_descriptor, 0))
+    rf_target = IMGQ_GROUP + 16 + 24*24 + 8
+    assert rf_target == 0x504fc10
+    rf_remapped = 0
+    for i, (address, info, addend) in enumerate(old_relas):
+        if address == IMGQ_GROUP + 16 + 24*24 + 16:
+            assert info == 1027 and addend == 0x588f1b0
+            patch(rela['sh_offset']+i*24, struct.pack('<QQq', rf_target, info, rf_descriptor))
+            rf_remapped += 1
+    assert rf_remapped == 1
+    # 3. Zebra Display (gid=0x16, 0x5053908): append 0x63d (像素测光/色温表) at slot[2] (0x5053948)
+    zebra_file = file_at(ZEBRA_GROUP)
+    assert struct.unpack_from('<I', image, zebra_file+8)[0] == 2
+    assert struct.unpack_from('<Q', image, zebra_file+16+0*24)[0] == 0x1fa
+    assert struct.unpack_from('<Q', image, zebra_file+16+1*24)[0] == 0x1fb
+    assert bytes(image[zebra_file+16+2*24:zebra_file+16+3*24]) == bytes(24)
+    patch(zebra_file+8, struct.pack('<I', 3))
+    patch(zebra_file+16+2*24, struct.pack('<3Q', SPOT_MENU_ID, spot_descriptor, 0))
+    spot_target = ZEBRA_GROUP + 16 + 2*24 + 8
+    assert spot_target == 0x5053950
+    # 3b. Shooting -> Drive Mode (gid=0x05, 0x5050818): append 0x63f (智能景深合成) & 0x640 (2.4亿高像素合成) at slots 10 & 11
+    drive_file = file_at(DRIVE_GROUP)
+    assert struct.unpack_from('<I', image, drive_file+8)[0] == 10
+    assert struct.unpack_from('<Q', image, drive_file+16+9*24)[0] == 0x13c
+    assert bytes(image[drive_file+16+10*24:drive_file+16+12*24]) == bytes(48)
+    patch(drive_file+8, struct.pack('<I', 12))
+    patch(drive_file+16+10*24, struct.pack('<6Q',
+        FSTACK_MENU_ID, fstack_descriptor, 0,
+        PXSHIFT_MENU_ID, pxshift_descriptor, 0))
+    fstack_target = DRIVE_GROUP + 16 + 10*24 + 8
+    pxshift_target = DRIVE_GROUP + 16 + 11*24 + 8
+    assert fstack_target == 0x5050920 and pxshift_target == 0x5050938
+    # 4. Lens Compensation (0x0585ad88): insert 0x638 (副厂矫正) right below 失真补偿 (0xba)
     lens_comp = 0x0585ad88
     lens_comp_file = file_at(lens_comp)
     assert struct.unpack_from('<I', image, lens_comp_file+0x64)[0] == 4
@@ -87,29 +150,39 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
             patch(rela['sh_offset']+i*24, struct.pack('<QQq', address+16, info, addend))
             lc_moved += 1
     assert lc_moved == 1
-    image, sound_changes, sound_relas = patch_sound_group(image, sound_descriptor, volume_descriptor)
+    image, sound_changes, sound_relas = patch_sound_group(image, sound_descriptor, volume_descriptor, focus_descriptor, focus_volume_descriptor)
     changes.extend(sound_changes)
     new_target = GROUP+16+2*24+8
+    uhdr_target = GROUP+16+3*24+8
+    mexp_target = GROUP+16+4*24+8
     lenswb_target = lens_comp+0x70+3*16+8
-    assert new_target == 0x5053670 and lenswb_target == 0x0585ae30
-    # Formal4.36 already moves every PLT entry intact to the new RX tail.
-    # Four dyn records now consume 96 bytes. No loader table covers later bytes.
+    assert new_target == 0x5053670 and uhdr_target == 0x5053688 and mexp_target == 0x50536a0 and lenswb_target == 0x0585ae30
+    # Eleven dyn records now consume 264 bytes (0x63c reused existing slot[24] RELA).
+    added_relas = [
+        (new_target, 1027, descriptor),
+        (uhdr_target, 1027, uhdr_descriptor),
+        (mexp_target, 1027, mexp_descriptor),
+        (spot_target, 1027, spot_descriptor),
+        (fstack_target, 1027, fstack_descriptor),
+        (pxshift_target, 1027, pxshift_descriptor),
+        (lenswb_target, 1027, lenswb_descriptor),
+    ] + list(sound_relas)
+    assert len(added_relas) == 11
+    added_bytes = len(added_relas) * 24
+    assert added_bytes == 264
     patch(plt_file, old_plt)
-    patch(plt['sh_offset'],
-          struct.pack('<QQq', new_target, 1027, descriptor) +
-          struct.pack('<QQq', lenswb_target, 1027, lenswb_descriptor) +
-          b''.join(struct.pack('<QQq',*r)for r in sound_relas))
+    patch(plt['sh_offset'], b''.join(struct.pack('<QQq', *r) for r in added_relas))
     dynamic = elf.get_section_by_name('.dynamic')
     dynamic_changed = []
     for i, (tag, value) in enumerate(struct.iter_unpack('<qQ', dynamic.data())):
-        after = rela['sh_size']+96 if tag == 8 else plt_va if tag == 23 else None
+        after = rela['sh_size']+added_bytes if tag == 8 else plt_va if tag == 23 else None
         if after is not None:
             patch(dynamic['sh_offset']+i*16+8, struct.pack('<Q',after))
             dynamic_changed.append(dict(tag=tag,before=hex(value),after=hex(after)))
     assert {r['tag'] for r in dynamic_changed} == {8,23}
     shoff, shentsize = elf['e_shoff'], elf['e_shentsize']
     for i, section in enumerate(elf.iter_sections()):
-        if section.name == '.rela.dyn': patch(shoff+i*shentsize+32,struct.pack('<Q',rela['sh_size']+96))
+        if section.name == '.rela.dyn': patch(shoff+i*shentsize+32,struct.pack('<Q',rela['sh_size']+added_bytes))
         if section.name == '.rela.plt':
             patch(shoff+i*shentsize+16,struct.pack('<2Q',plt_va,plt_file))
     # Update the actual new executable PT_LOAD range; module audit stays source-only.
@@ -122,17 +195,27 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     else: raise AssertionError('No new RX segment')
     final = ELFFile(io.BytesIO(image))
     new_relas = list(struct.iter_unpack('<QQq', final.get_section_by_name('.rela.dyn').data()))
-    assert len(new_relas)==len(old_relas)+4
+    assert len(new_relas)==len(old_relas)+11
     assert final.get_section_by_name('.rela.plt').data()==old_plt
     assert len({a for a,_,_ in new_relas})==len(new_relas)
-    report = dict(passed=True, menu_id=hex(MENU_ID), lenswb_menu_id=hex(LENSWB_MENU_ID), group=hex(GROUP),
+    report = dict(passed=True, menu_id=hex(MENU_ID), uhdr_menu_id=hex(UHDR_MENU_ID), lenswb_menu_id=hex(LENSWB_MENU_ID),
+        rf_menu_id=hex(RF_MENU_ID), spot_menu_id=hex(SPOT_MENU_ID), mexp_menu_id=hex(MEXP_MENU_ID),
+        fstack_menu_id=hex(FSTACK_MENU_ID), pxshift_menu_id=hex(PXSHIFT_MENU_ID), group=hex(GROUP),
         descriptor_symbol=DESCRIPTOR, descriptor=hex(descriptor),
+        uhdr_descriptor=hex(uhdr_descriptor), uhdr_relative_target=hex(uhdr_target),
+        mexp_descriptor=hex(mexp_descriptor), mexp_relative_target=hex(mexp_target),
+        rf_descriptor=hex(rf_descriptor), rf_relative_target=hex(rf_target),
+        spot_descriptor=hex(spot_descriptor), spot_relative_target=hex(spot_target),
+        fstack_descriptor=hex(fstack_descriptor), fstack_relative_target=hex(fstack_target),
+        pxshift_descriptor=hex(pxshift_descriptor), pxshift_relative_target=hex(pxshift_target),
         lenswb_descriptor=hex(lenswb_descriptor), lenswb_relative_target=hex(lenswb_target),
-        count_before=7,count_after=9,new_index=2,moved_relocations=moved,
+        count_before=7,count_after=10,new_index=2,moved_relocations=moved,
         new_relative_target=hex(new_target),new_relative_addend=hex(descriptor),
-        added_relative_entries=4,sound_menu=dict(menu_id='0x636',group='0x505fcc8',count_before=8,count_after=10,
+        added_relative_entries=11,sound_menu=dict(menu_id='0x636',group='0x505fcc8',count_before=8,count_after=12,
             descriptor=hex(sound_descriptor),relative_target=hex(sound_relas[0][0]),original_eight_records_exact=True,
             volume_menu_id='0x637',volume_descriptor=hex(volume_descriptor),volume_relative_target=hex(sound_relas[1][0]),
+            focus_menu_id='0x639',focus_descriptor=hex(focus_descriptor),focus_relative_target=hex(sound_relas[2][0]),
+            focus_volume_menu_id='0x63a',focus_volume_descriptor=hex(focus_volume_descriptor),focus_volume_relative_target=hex(sound_relas[3][0]),
             native_volume_GL_fields_changed=0,native_825_On_Off_unchanged=True,native_827_record_and_RELA_unchanged=True,
             independent_volume_steps=10,independent_volume_default=5),
         plt_bytes=len(old_plt),plt_sha256=hashlib.sha256(old_plt).hexdigest(),

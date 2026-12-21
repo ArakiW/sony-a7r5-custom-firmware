@@ -43,10 +43,11 @@ r5ss_cp_sound_page_error:
  bne .Lbit
  subs r1,#1
  bne .Lbyte
- ldr r2,=0x1a3b000
- cmp r12,r2
+ /* After 4096B from 0x1a3a000, r12==0x1a3b000 (bit19=0); +0x68000==0x1aa3000.
+  * After aspect_code from 0x1aa3000, r12==0x1aa3868 (bit19=1). */
+ tst r12,#0x80000
  bne .Ldone
- ldr r12,=0x1aa3000
+ add.w r12,r12,#0x68000
  movw r1,#R5SS_ASPECT_BYTES
  b .Lbyte
 .Ldone:

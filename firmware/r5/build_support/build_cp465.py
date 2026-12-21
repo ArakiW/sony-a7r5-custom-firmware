@@ -98,9 +98,11 @@ def build(stock_cp, out):
     native_externals = dict(aspect_module_dispatch=aspect_symbols['aspect_module_dispatch'],
         od_optional_aspect_freeze=aspect_symbols['aspect_freeze_copy'],
         od_optional_aspect_capture=aspect_symbols['aspect_capture_copy'], native_capture=0x4596f5,
-        native_dimensions=0x48b9d9, native_pool_release=0xae08c9)
+        native_dimensions=0x48b9d9, native_pool_release=0xae08c9,
+        native_gain_cont=0x1998bf, native_raw_exif=0xade83d)
     provisional = dict(r5ss_cp_extended_consume=SOUND | 1, r5ss_cp_completion_hook=SOUND | 1,
-        r5ss_cp_gain_hook=SOUND | 1, r5ss_guard_expected_crc_inverse=0xdeadbeef, **native_externals)
+        r5ss_cp_gain_hook=SOUND | 1, r5ss_cp_focus_pin_hook=SOUND | 1,
+        r5ss_guard_expected_crc_inverse=0xdeadbeef, **native_externals)
     # Honor the ELF section alignments in the resident region. The frozen
     # optional modules retain the original layout and identities.
     _, initial_symbols = link(filter_objects + guard_objects, base=RX, externals=provisional,
@@ -110,7 +112,7 @@ def build(stock_cp, out):
     sound_objects = compile_sources(sound_sources, out / 'sound-objects',
         ['-DR5SS_FILTER_CONSUME_ADDRESS=' + hex(initial_symbols['r5_cp_stage413_consume']) + 'u'])
     sound_code, sound_symbols = link(sound_objects, base=SOUND, read_only=True)
-    assert sound_symbols['r5ss_cp_extended_consume'] == SOUND | 1 and len(sound_code) == 2240
+    assert sound_symbols['r5ss_cp_extended_consume'] == SOUND | 1 and len(sound_code) <= 4096, len(sound_code)
     stub = (sound_symbols['r5ss_cp_completion_original'] & ~1) - SOUND
     assert sound_code[stub + 4:stub + 8] == bytes.fromhex('dff800f0')
     assert struct.unpack_from('<I', sound_code, stub + 8)[0] == 0x6549e1
@@ -119,6 +121,7 @@ def build(stock_cp, out):
     externals = dict(r5ss_cp_extended_consume=sound_symbols['r5ss_cp_extended_consume'],
         r5ss_cp_completion_hook=sound_symbols['r5ss_cp_completion_hook'],
         r5ss_cp_gain_hook=sound_symbols['r5ss_cp_gain_hook'],
+        r5ss_cp_focus_pin_hook=sound_symbols['r5ss_cp_focus_pin_hook'],
         r5ss_guard_expected_crc_inverse=(~crc) & 0xffffffff, **native_externals)
     audit = {}
     code, symbols = link(filter_objects + guard_objects, base=RX, externals=externals,
@@ -204,6 +207,7 @@ def build(stock_cp, out):
     patch(RX, code, 'New on-demand filter and resident guards', bytes(len(code)))
     patch(SOUND_SOURCE, optional_code, 'Immutable sound and aspect copy source', bytes(len(optional_code)))
     patch(0x6549dc, bw(0x6549dc, symbols['r5ss_cp_guard_cleanup'] & ~1), 'Sound cleanup guard', bytes.fromhex('f0b503af'))
+    patch(0x65539e, bl(0x65539e, symbols['r5ss_cp_guard_pin']), 'Focus PIN kind4->18 guard', bytes.fromhex('43f755f6'))
     patch(0x1998b8, bw(0x1998b8, symbols['r5ss_cp_guard_gain'] & ~1) + bytes.fromhex('00bf'), 'Owned sound gain guard', bytes.fromhex('28798df80400'))
     for lens_va, lens_before in (
         (0x3f4db0, '76f297f7'),

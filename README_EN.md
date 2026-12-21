@@ -1,0 +1,189 @@
+# Sony A7R V (ILCE-7RM5) Custom Firmware — Pro Computational Suite
+
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-请我喝冰可乐%20%7C%20Buy%20me%20a%20Cold%20Cola-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/arakiw)
+
+[简体中文](README.md) | **English** | [Upstream README](README_UPSTREAM.md)
+
+A hardware-verified **in-camera computational photography & pro-assist custom firmware source suite for the Sony A7R V (ILCE-7RM5)** built on top of [`Hearts-Ace/sony-a7r5-custom-firmware`](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware) (`v4.80` baseline `fb34968`). While preserving all upstream features (30-slot Custom Looks, FL2/FL3, A7CR 2.01 AI Auto Subject Recognition, Waveform V2, and per-lens WB calibration), this fork adds **In-Camera ISO 21496-1 Ultra HDR + 15MP Smartphone-Grade Night HDR + Native Playback `UHDR` Badge**, **Standalone Fast Focus Stacking**, **In-Camera 4/16-Shot 240.8MP Pixel Shift Streaming Synthesis**, **Panasonic-Style Pro Tools (Rangefinder Brightlines + Lossless DCT Crop / Spot Luminance & WB Color Meter / Live-Ghost Multiple Exposure)**, **Custom Focus Confirm Sound (AF-S/AF-C) + Independent Volume**, and a **Dual-Layer Strong Constraint & 4-Way Mutual Exclusion System**.
+
+For the companion flashing workbench, pure stock v4.00 updater trust installer (with Issue #4 fix), and RP2040-Zero RAM Fastboot recovery/downgrade toolkit, see **[`ArakiW/a7r5-rea`](https://github.com/ArakiW/a7r5-rea)**.
+
+> **Disclaimer**: This repository distributes **source code, build recipes, offline host tests, public filter/audio assets, and documentation only**. It contains **zero Sony proprietary binaries (`BODYDATA.DAT`, `appFw.so`, `cpapp-b.bin`, `nflasha*`), private signing keys, camera backups, or personal data**. Users must legally supply official Sony A7R V `4.00` and A7CR `2.01` packages themselves. Flashing firmware carries hardware risk—proceed carefully with a full battery at your own risk. See [README_UPSTREAM.md](README_UPSTREAM.md) for the original upstream README.
+
+![Camera](https://img.shields.io/badge/camera-Sony%20A7R%20V%20(ILCE--7RM5)-blue)
+![Base](https://img.shields.io/badge/base-Hearts--Ace%204.80%20%2F%20Stock%204.00-orange)
+![UltraHDR](https://img.shields.io/badge/Ultra%20HDR-ISO%2021496--1%20%2B%2015MP%20Night-brightgreen)
+![PixelShift](https://img.shields.io/badge/Pixel%20Shift-240.8MP%20In--Camera-blueviolet)
+![Status](https://img.shields.io/badge/status-Hardware%20Verified-brightgreen)
+![Repo](https://img.shields.io/badge/repo-source%20only-brightgreen)
+
+---
+
+## Feature Overview
+
+| Feature | Status & Highlights |
+|---|---|
+| **1. In-Camera ISO 21496-1 Ultra HDR + 15MP Night HDR + Native Playback `UHDR` Badge** | ✅ Zero-dependency freestanding C engine ([`r5_uhdr_engine.c`](firmware/r5/ap/shared/r5_uhdr_engine.c), [`r5_uhdr_runtime.c`](firmware/r5/ap/r5_uhdr_runtime.c)) supporting 14-bit Uncompressed, Lossless Compressed (LJ92), and Lossy ARW2 across all aspect crops on an isolated `SCHED_OTHER` background thread:<br>• **15MP Night Pure HDR**: Shadow-targeted 3-scale NLM denoising + smartphone-grade tonal lift while keeping bright highlights and text crisp<br>• **61MP Fast Highlight HDR**: `+1.5 / +2 / +3 EV` non-destructive output to `SD:/UHDR/` plus `In-Place +2 EV` for direct Creators' App transfer<br>• **Strict 3-Entry MPF**: Preserves Sony's original `1616×1080` preview byte-for-byte; lights up natively in Apple Photos (iOS/macOS), Android/Chrome, and Windows HDR<br>• **Native Playback `UHDR` Badge**: 16-instruction ARM64 hook at `0x23de6b8` ([`r5_uhdr_badge.S`](firmware/r5/ap/shared/r5_uhdr_badge.S)) rendering a custom 54×34 Sony-HUD-style `UHDR` sprite (`0x02001e9f`) without disturbing stock HLG photos, backed by a lock-free `< 1 µs` index and eMMC v2 persistence |
+| **2. Standalone Computational Stacking: Focus Stacking & 240.8MP Pixel Shift** | ✅ Freestanding engine ([`r5_stack_engine.inc`](firmware/r5/ap/shared/r5_stack_engine.inc), [`r5_stack_runtime.c`](firmware/r5/ap/r5_stack_runtime.c)) directly integrated at the bottom of the native `Drive Mode` menu:<br>• **Auto Focus Stacking (`0x63f`)**: Auto-triggers `1.6s` after Focus Bracketing stops; offers `15MP Fast (FSTACK)`, `61MP Full (FSTACK)`, and `15MP Fast (In-Album)` modes; uses 300× faster EXIF IFD1 thumbnail alignment with 4:3 letterbox cropping, butterfly 4×4 IDCT, 3-level Y / 2-level native 4:2:0 CbCr Laplacian pyramid, AAN FDCT, and `FSTACK_KEEP_OPEN = 4`<br>• **240.8MP Pixel Shift Synthesis (`0x640`)**: Auto-synthesizes 4-shot 61MP demosaic-free and 16-shot 240.8MP (`19008×12672`) bursts into `SD:/PXSHIFT/` (`240MP + 61MP Preview`, `240MP Only`, or `61MP Supersampled In-Album`); dual-factor anti-ghosting, 32-row strips opening 1 ARW FD at a time (`peak <= 3 FDs` for Sony RTOS `Fsys_Open` cap) and 64 KiB chunked reads with zero banding |
+| **3. Panasonic-Style Pro Tools Suite** | ✅ Integrated into the native Live View GFX pipeline ([`r5_pro_tools.c`](firmware/r5/ap/r5_pro_tools.c), [`ui_draw.c`](firmware/r5/ap/shared/ui_draw.c)):<br>• **Rangefinder Brightlines (`0x63c`)**: Full-frame viewfinder with `1.25x / 1.5x / 2.0x` brightline frames or dimmed outside mask, plus optional **lossless DCT crop** (`38MP / 26MP / 15MP` saved to `SD:/CROP/` with zero re-compression loss)<br>• **Spot Luminance & WB Color Meter (`0x63d`)**: Center crosshair showing live `IRE%`, CP raw Bayer RGB gray-card Kelvin (`K`), and `A/B · G/M` white-balance shift<br>• **Multiple Exposure w/ Live Ghost (`0x63e`)**: Displays a 50% translucent ghost preview of Shot 1 in EVF/LCD while composing Shot 2, blending in-camera (`Average / Lighten / Screen / Additive`) to `SD:/MEXP/` |
+| **4. Custom Focus Confirm Sound (AF-S / AF-C) + Independent Volume** | ✅ Adds **`Custom Focus Sound` (`0x639`)** and **`Custom Focus Volume` (`0x63a`, 10%–100%)** under Sound Options sharing SD root `.R5S` clips:<br>• CP single-page resident guard isolates shutter and focus playback slots cleanly<br>• Fixes rapid sound-switching drop-outs and 16-shot burst tail-frame audio pop ([`r5_shutter_scheduler.c`](firmware/r5/ap/shared/r5_shutter_scheduler.c), [`r5_sound_gain.c`](firmware/r5/build_support/cp_aux/r5_sound_gain.c)) |
+| **5. Dual-Layer Strong Constraints & 4-Way Mutual Exclusion** | ✅ Direct read-only native getters (Drive Mode / Pixel Shift / File Format):<br>• **Prerequisite Gating**: Automatically grays out unavailable menu rows with exact bottom-bar guidance when prerequisites aren't met<br>• **4-Way Auto Mutual Exclusion**: Enabling any computational writer (Ultra HDR / MEXP / Lossless Crop / Focus Stack / Pixel Shift) cleanly disables conflicting writers automatically |
+| **6. Full Upstream Hearts-Ace v4.80 Baseline** | ✅ Retains 100% of upstream features: 30-slot Custom Looks (`R5NATIVE.BIN`), FL2/FL3, Fn 24-slot persistence, Waveform V2 + histogram level line, 6 custom aspect ratios + grid follow, A7CR 2.01 AI Auto Subject Recognition, LA-EA5 / 3rd-party lens AF unlock, and per-lens WB calibration (`LENSWB.BIN`) |
+
+---
+
+## In-Camera Menu Map
+
+| Menu Item | MID | Camera Menu Location | Prerequisites / Constraints | Output Path |
+|---|---|---|---|---|
+| **In-Camera Ultra HDR** | `0x63b` | `Shooting → Color/Tone` (below Custom Look) | Requires `RAW+JPG`; excludes Pixel Shift & Focus Bracket | `SD:/UHDR/` or in-place `/DCIM/` |
+| **Multiple Exposure (Ghost)** | `0x63e` | `Shooting → Color/Tone` (below Ultra HDR) | Requires `JPG`; excludes Pixel Shift & Focus Bracket | `SD:/MEXP/` |
+| **Rangefinder Brightlines** | `0x63c` | `Shooting → Image Quality/Rec` (below APS-C) | Overlay always available; `+Lossless Crop` requires `JPG` | `SD:/CROP/` |
+| **Spot Meter / WB Meter** | `0x63d` | `Exposure/Color → Zebra Display` | Always available | Live EVF / LCD HUD |
+| **Auto Focus Stacking** | `0x63f` | `Shooting → Drive Mode` (bottom) | Requires Drive Mode = Focus Bracket + `JPG` | `SD:/FSTACK/` or In-Album |
+| **240MP Pixel Shift Synth** | `0x640` | `Shooting → Drive Mode` (bottom) | Requires Pixel Shift Multi Shooting (4-shot or 16-shot) | `SD:/PXSHIFT/` (+61MP preview) |
+| **Custom Focus Sound / Vol** | `0x639` / `0x63a` | `Setup → Sound Option` (bottom) | Cold-boot loads `.R5S` files from SD root | Camera speaker |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+    subgraph Camera["Sony A7R V (AP ARM64 + CP RTOS)"]
+        UI["Native Menus & LiveView GFX<br/>0x635..0x640 · Constraint Gates"]
+        CP["CP Co-Processor<br/>Bayer Meter · Safe Audio Page · 3D LUT"]
+        Shot["Shutter / Exposure Events<br/>Non-Blocking Atomic Sequence"]
+        Worker["Low-Priority Worker (SCHED_OTHER)"]
+        Mutex["4-Way Auto Mutual Exclusion<br/>Ultra HDR / MEXP / Crop / Stack / 240MP"]
+        Badge["Playback Hook 0x23de6b8<br/>Lock-Free <1us · UHDR Sprite"]
+    end
+
+    UI --> Mutex
+    CP -->|"Shared Snapshot"| UI
+    Shot --> Worker
+    Mutex --> Worker
+    Worker -->|"Ultra HDR / 15MP Night"| SD1["SD:/UHDR/ + 3-Entry MPF"]
+    Worker -->|"Focus Stack (<=4 FDs)"| SD2["SD:/FSTACK/"]
+    Worker -->|"4/16-Shot Pixel Shift (<=3 FDs)"| SD3["SD:/PXSHIFT/ (240.8MP + 61MP)"]
+    Worker -->|"MEXP / Lossless DCT Crop"| SD4["SD:/MEXP/ · SD:/CROP/"]
+    SD1 -->|"eMMC v2 Index"| Badge
+```
+
+---
+
+## Quick Build & Flash Guide (macOS Apple Silicon)
+
+### Step 1: Companion Workbench & One-Time Trust Setup (`ArakiW/a7r5-rea`)
+
+> Skip the trust-update command if your camera already has `a7r5-rea`'s community research public key (`research-public.pem`, SHA-256 `7f65b296...858a`) installed.
+
+```sh
+xcode-select --install
+brew install uv llvm lld e2fsprogs libusb
+
+git clone https://github.com/ArakiW/a7r5-rea.git
+cd a7r5-rea
+uv python install 3.14
+A7R5_BUILD_PYTHON="$(uv python find 3.14)" sh scripts/bootstrap.sh
+chmod 600 a7r5-dat-tool/keys/research-signing-private.pem
+
+# Connect stock v4.00 camera in USB Mass Storage (MSC) mode (one-time only):
+.venv/bin/python -B scripts/trust_update/update_trust.py --engine kit
+```
+
+Keep the automatically backed up `a7r5-rea/.local/trust-update-*/cnflasha1.img` safe!
+
+### Step 2: Build & Sign `BODYDATA.DAT` from Source
+
+1. Clone this repository alongside [`Aestate/A7R5-Toolbox`](https://github.com/Aestate/A7R5-Toolbox) (used by stage `02c-af-port` for AI Auto overlay extraction):
+
+```sh
+cd ..
+git clone https://github.com/ArakiW/sony-a7r5-custom-firmware.git
+git clone https://github.com/Aestate/A7R5-Toolbox.git
+cd sony-a7r5-custom-firmware
+```
+
+2. Unpack and SHA-256 verify your legally obtained official Sony **A7R V 4.00 `BODYDATA.DAT`** in one command (automatically generates `inputs.json` paired with `../a7r5-rea/a7r5-dat-tool/keys/`):
+
+```sh
+../a7r5-rea/.venv/bin/python -B firmware/r5/prepare_stock_inputs.py \
+  --stock-dat /path/to/R5_4.00_BODYDATA.DAT \
+  --keys-dir ../a7r5-rea/a7r5-dat-tool/keys \
+  --output ../stock-400-inputs
+```
+
+> To sign with a custom RSA-2048 keypair (or Hearts-Ace's key), set `R5_PUBLIC_KEY_SHA256=<your-sha256>` (or `R5_PUBLIC_KEY_SHA256=any`) without editing source files.
+
+3. Pass your official **A7CR 2.01 `BODYDATA.DAT`** (donor cache auto-extracts on first run) and run the end-to-end build, static checks, AES encryption, RSA signing, and independent plaintext decrypt verification:
+
+```sh
+# Set --version higher than your camera's current firmware version (e.g. 4.11 or 4.80 on stock 4.00)
+# Add --allow-different-compiler if building on Linux or a different clang version
+A7R5_TOOLBOX_CORE=../A7R5-Toolbox/core \
+../a7r5-rea/.venv/bin/python -B firmware/r5/build.py \
+  --inputs ../stock-400-inputs/inputs.json \
+  --a7cr-dat /path/to/A7CR_2.01_BODYDATA.DAT \
+  --donor-cache ../a7cr-201-donor \
+  --version 4.11 \
+  --output ../build-r5-out \
+  --stage all
+```
+
+### Step 3: Copy Cleanly to Slot 1 SD Card & Flash
+
+**⚠️ macOS Pitfall**: Never drag `BODYDATA.DAT` in Finder—Finder creates a hidden `._BODYDATA.DAT` AppleDouble sidecar file that causes the camera updater to reject the file as an invalid version. Copy cleanly via Terminal to the **Slot 1** SD root:
+
+```sh
+# Replace /Volumes/UNTITLED with your Slot 1 mount point (check via diskutil list)
+rm -f /Volumes/UNTITLED/BODYDATA.DAT /Volumes/UNTITLED/._BODYDATA.DAT
+cp -X ../build-r5-out/package/BODYDATA.DAT /Volumes/UNTITLED/BODYDATA.DAT
+xattr -c /Volumes/UNTITLED/BODYDATA.DAT
+sync && diskutil eject /Volumes/UNTITLED
+```
+
+Insert into **SLOT 1** with a full battery and run `MENU → Setup → Setup Option → Version → Software Update`. For recovery or downgrading a custom version number (e.g., `4.54 → 0.00 → 4.11`), use RP2040-Zero MODE5 via [`ArakiW/a7r5-rea`](https://github.com/ArakiW/a7r5-rea).
+
+---
+
+## Standalone Host Tests (No Camera or External Samples Required)
+
+```sh
+# 1. Upstream runtime, CP generation, and LensWB host checks
+python3 -B firmware/r5/run_checks.py --output /tmp/r5-host-checks
+
+# 2. In-Camera Ultra HDR engine (ASan + UBSan)
+clang -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
+  -DR5_UHDR_HOST_TEST -Ifirmware/r5/ap -Ifirmware/r5/ap/shared -Ifirmware/r5/common \
+  firmware/r5/tests/test_ultrahdr.c firmware/r5/ap/shared/r5_uhdr_engine.c firmware/r5/ap/r5_uhdr_runtime.c \
+  -lm -o /tmp/test_ultrahdr && /tmp/test_ultrahdr
+
+# 3. Panasonic-style Pro Tools (ASan + UBSan)
+clang -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
+  -DR5_PRO_HOST_TEST -DR5_UHDR_HOST_TEST -Ifirmware/r5/ap -Ifirmware/r5/ap/shared -Ifirmware/r5/common \
+  firmware/r5/tests/test_pro_tools.c firmware/r5/ap/r5_pro_tools.c firmware/r5/ap/shared/r5_uhdr_engine.c \
+  -lm -o /tmp/test_pro_tools && /tmp/test_pro_tools
+
+# 4. Custom Focus Confirm Sound + CP Gain Guard (ASan + UBSan)
+clang -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
+  -DR5SS_COMPLETION_HOST -DR5SS_GAIN_HOST -DR5SS_SNAPSHOT_HOST \
+  -Ifirmware/r5/ap -Ifirmware/r5/ap/shared -Ifirmware/r5/build_support/cp_aux -Ifirmware/r5/common \
+  firmware/r5/tests/test_focus_sound.c firmware/r5/build_support/cp_aux/r5_sound_completion.c \
+  firmware/r5/build_support/cp_aux/r5_sound_gain.c firmware/r5/build_support/cp_aux/r5_sound_snapshot.c \
+  firmware/r5/ap/shared/r5_shutter_backend_native.c firmware/r5/ap/shared/r5_shutter_bridge_native.c \
+  firmware/r5/ap/shared/r5_shutter_scheduler.c firmware/r5/ap/shared/r5_shutter_ap.c \
+  firmware/r5/ap/shared/r5_sound_menu437.c firmware/r5/ap/shared/r5sound_catalog.c \
+  firmware/r5/ap/shared/r5sound_package.c firmware/r5/ap/shared/r5sound_integrity.c \
+  -o /tmp/test_focus_sound && /tmp/test_focus_sound
+```
+
+---
+
+## Credits & License
+
+- Upstream firmware baseline: [`Hearts-Ace/sony-a7r5-custom-firmware`](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware)
+- Companion flashing & recovery workbench: [`ArakiW/a7r5-rea`](https://github.com/ArakiW/a7r5-rea) (forked from [`Liwenru88/a7r5-rea`](https://github.com/Liwenru88/a7r5-rea))
+- Dedicated Ultra HDR technical repository: [`ArakiW/a7r5-ultrahdr`](https://github.com/ArakiW/a7r5-ultrahdr)
+- Community research pioneers: [`Erlla/sony-a7m4-custom-firmware`](https://github.com/Erlla/sony-a7m4-custom-firmware), [`Aestate/A7R5-Toolbox`](https://github.com/Aestate/A7R5-Toolbox), [`DavidBuchanan314/ILCE-7M4-RE`](https://github.com/DavidBuchanan314/ILCE-7M4-RE), [`ma1co/Sony-PMCA-RE`](https://github.com/ma1co/Sony-PMCA-RE)
+- License: See [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

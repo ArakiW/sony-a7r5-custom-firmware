@@ -20,10 +20,13 @@
 #define LWB_OP_LENS_NOTIFY 1u          /* CP -> AP, 80 bytes */
 #define LWB_OP_SET_WB      2u          /* AP -> CP, 24 bytes */
 #define LWB_OP_QUERY_LENS  3u          /* AP -> CP, 16 bytes */
+#define LWB_OP_QUERY_SPOT  4u          /* AP -> CP, 16 bytes (Phase 2 spot meter + 4cmap + wb_blk) */
+#define LWB_OP_SPOT_REPLY  5u          /* CP -> AP, 36 bytes */
 
 #define LWB_NOTIFY_LEN     80u
 #define LWB_SET_WB_LEN     24u
 #define LWB_QUERY_LEN      16u
+#define LWB_SPOT_REPLY_LEN 36u
 
 struct r5_lenswb_entry {
     char     lens_model[LWB_NAME_LEN];
