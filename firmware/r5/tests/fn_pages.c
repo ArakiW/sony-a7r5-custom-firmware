@@ -8,7 +8,10 @@ int main(void) {
     /* 1. Default pages check */
     uint32_t still_p[2][12], movie_p[2][12];
     r5_fn_default_pages(still_p, movie_p);
-    assert(still_p[0][0] == 0x635u && still_p[0][7] == 0x443u && still_p[0][8] == 0x641u && still_p[0][11] == 0x639u);
+    assert(R5_FN_CFG_VER == 2u);
+    assert(still_p[0][0] == 0x635u && still_p[0][7] == 0x430u && still_p[0][8] == 0x641u && still_p[0][11] == 0x639u);
+    assert(still_p[1][0] == 0x021u && still_p[1][1] == 0x0aeu && still_p[1][11] == 0x18cu);
+    assert(movie_p[1][0] == 0x022u && movie_p[1][1] == 0x0aeu && movie_p[1][11] == 0x427u);
     for (int i = 0; i < 12; i++) {
         assert(still_p[0][i] == movie_p[0][i]);
         assert(still_p[1][i] != 0u && movie_p[1][i] != 0u);
@@ -18,7 +21,7 @@ int main(void) {
     for (uint32_t pg = 0; pg < 3u; pg++) {
         uint8_t raw[R5_FN_CFG_SIZE];
         still_p[0][3] = 0x63fu;
-        movie_p[1][11] = 0x194u;
+        movie_p[1][11] = 0x427u;
         r5_fn_encode_cfg(pg, still_p, movie_p, raw);
 
         uint32_t out_pg = 99u;
@@ -29,6 +32,11 @@ int main(void) {
         assert(out_pg == pg);
         assert(memcmp(os, still_p, sizeof(os)) == 0);
         assert(memcmp(om, movie_p, sizeof(om)) == 0);
+
+        /* Reject stale v1 config (auto-migrates Ver. 4.14 eMMC file) */
+        raw[4] = 1u;
+        assert(r5_fn_decode_cfg(raw, &out_pg, os, om) != 0);
+        raw[4] = (uint8_t)R5_FN_CFG_VER;
 
         /* Corrupt CRC -> reject */
         raw[100] ^= 0x80u;

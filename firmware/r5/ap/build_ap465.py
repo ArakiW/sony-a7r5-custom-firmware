@@ -151,11 +151,11 @@ def main():
         0x2a0103e0,              # mov w0, w1
         0xd65f03c0               # ret
     )+struct.pack('<I',adrp)+branch(wrapper+24,entry+4)
-    # Whitelist all custom Fn MIDs (0x443 and 0x635..0x641) in Still/Movie Fn BK4 slot validator
-    # (apid 0x07ad..0x07c4) so firmware updates do not reset them out of user Fn slots.
+    # Whitelist all custom Fn slot values (0x430 -> Waveform 0x443, and 0x635..0x641) in Still/Movie Fn BK4
+    # validator (apid 0x07ad..0x07c4) so firmware updates and Fn Menu Settings accept them cleanly.
     fn_val_at=align(at+len(secondary),16);fn_val_va=RX+fn_val_at;fn_val_orig=0x2905360
     fn_slot_val=struct.pack('<5I',
-        0x7100001f|(0x443<<10),  # +0x00: cmp w0, #0x443
+        0x7100001f|(0x430<<10),  # +0x00: cmp w0, #0x430 (Waveform Fn slot -> MID 0x443)
         0x540000a0,              # +0x04: b.eq +20 (+0x18)
         0x51000009|(0x635<<10),  # +0x08: sub w9, w0, #0x635
         0x7100013f|(12<<10),     # +0x0c: cmp w9, #12 (0x635..0x641)

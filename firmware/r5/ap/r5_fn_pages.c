@@ -1,6 +1,8 @@
-/* Ver. 4.14 3-Page (36-Slot) Swipe Fn Menu for Sony ILCE-7RM5 (4.00).
+/* Ver. 4.15 3-Page (36-Slot) Swipe Fn Menu for Sony ILCE-7RM5 (4.00).
  * Page 1 (slots 1..12) stays 100% in native Sony NVRAM; Pages 2 & 3 (slots 13..36)
- * persist atomically in eMMC FN3CFG.BIN without touching NVRAM serializers. */
+ * persist atomically in eMMC FN3CFG.BIN v2 without touching NVRAM serializers.
+ * All Page 2/3 entries store Sony Fn Slot Values (verified against 0x4a20348/0x4a20850
+ * and 1:1 mapped via 0x3e44de0 -> 0x502a980). */
 #include "r5_fn_pages.h"
 
 #ifndef R5_FN_HOST_TEST
@@ -24,6 +26,9 @@ extern uint64_t r5_fn_native_setting_on_enter(void *, void *);
 extern uint64_t r5_fn_native_setting_on_exit(void *, void *);
 extern void r5_fn_native_refresh_tiles(void *);
 extern void r5_fn_native_refresh_focus(void *);
+extern void r5_fn_native_set_tile_disabled(void *, uint32_t, uint32_t);
+extern void r5_fn_native_apid_lock(void *);
+extern void r5_fn_native_apid_unlock(void *);
 extern void r5_fn_native_notify_apid(uint32_t);
 extern uint32_t r5_fn_native_map_ev_hi(uint32_t);
 extern uint32_t r5_fn_native_map_ev_lo(uint32_t);
@@ -61,7 +66,7 @@ static uint32_t crc32_ieee(const uint8_t *p, size_t n) {
 
 void r5_fn_default_pages(uint32_t still_p[2][R5_FN_SLOT_COUNT],
                          uint32_t movie_p[2][R5_FN_SLOT_COUNT]) {
-    /* Page 2 (slots 13..24): all 12 custom firmware features */
+    /* Page 2 (slots 13..24): all 12 custom firmware features (Fn Slot Values!) */
     static const uint32_t k_page2[R5_FN_SLOT_COUNT] = {
         0x635u, /* 自定义滤镜 */
         0x63bu, /* 机内 Ultra HDR */
@@ -70,20 +75,41 @@ void r5_fn_default_pages(uint32_t still_p[2][R5_FN_SLOT_COUNT],
         0x63fu, /* 智能景深合成 */
         0x640u, /* 多帧高像素合成 */
         0x63du, /* 像素测光/色温表 */
-        0x443u, /* 波形图显示 */
+        0x430u, /* 波形图显示 (Fn slot 0x430 -> Menu MID 0x443) */
         0x641u, /* 屏幕校色 */
         0x638u, /* 副厂矫正 */
         0x636u, /* 自定义快门音 */
         0x639u, /* 自定义对焦音 */
     };
-    /* Page 3 (slots 25..36): 12 stock-verified photography & video shortcuts */
+    /* Page 3 (slots 25..36): 12 Sony-verified Fn Slot Values (0x4a20348 Still / 0x4a20850 Movie,
+     * every entry 1:1 mapped via 0x3e44de0 -> 0x502a980 with valid icon/rows/get). */
     static const uint32_t k_still_page3[R5_FN_SLOT_COUNT] = {
-        0x008u, 0x021u, 0x0afu, 0x511u, 0x13cu, 0x12bu,
-        0x133u, 0x147u, 0x171u, 0x187u, 0x193u, 0x1f2u,
+        0x021u, /* 纵横比 (MID 0x021) */
+        0x0aeu, /* APS-C S35 拍摄 (MID 0x0af) */
+        0x146u, /* 静音模式 (MID 0x147) */
+        0x155u, /* 防闪烁拍摄 (MID 0x158) */
+        0x13bu, /* 像素转换多重拍摄 (MID 0x13c) */
+        0x132u, /* 间隔拍摄 (MID 0x133) */
+        0x188u, /* 网格线显示 (MID 0x193) */
+        0x1eeu, /* 斑马线显示 (MID 0x1fa) */
+        0x220u, /* 峰值显示 (MID 0x22c) */
+        0x1b7u, /* ISO AUTO 最小速度 (MID 0x1c3) */
+        0x1e1u, /* AWB 优先级设置 (MID 0x1ed) */
+        0x18cu, /* 实时取景显示 (MID 0x197) */
     };
     static const uint32_t k_movie_page3[R5_FN_SLOT_COUNT] = {
-        0x022u, 0x501u, 0x0bdu, 0x50cu, 0x147u, 0x159u,
-        0x171u, 0x173u, 0x187u, 0x189u, 0x193u, 0x194u,
+        0x022u, /* 文件格式 (MID 0x022) */
+        0x0aeu, /* APS-C S35 拍摄 (MID 0x0af) */
+        0x0bau, /* 呼吸补偿 (MID 0x0bb) */
+        0x156u, /* 可变快门 (MID 0x159) */
+        0x159u, /* 录音音量 (MID 0x15c) */
+        0x15bu, /* 减少风噪声 (MID 0x15e) */
+        0x16eu, /* SteadyShot 调整 (MID 0x171) */
+        0x188u, /* 网格线显示 (MID 0x193) */
+        0x197u, /* 标记显示 (MID 0x1a2) */
+        0x1eeu, /* 斑马线显示 (MID 0x1fa) */
+        0x218u, /* 焦点图 (MID 0x224) */
+        0x427u, /* Gamma 显示辅助 (MID 0x43a) */
     };
     for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
         still_p[0][i] = k_page2[i];
@@ -225,10 +251,12 @@ static uint32_t g_fn_movie[2][R5_FN_SLOT_COUNT];
 static uint32_t g_fn_dirty;
 static uint32_t g_fn_boot_done;
 static uint32_t g_fn_ui_rev;
-static int32_t  g_fn_pending_flip; /* -1, 0, +1 queued by touch digitizer */
+static uint32_t g_fn_swipe_epoch;   /* incremented on UI thread to reset touch thread state */
+static uint32_t g_fn_touch_epoch;   /* touch-thread-only mirror of g_fn_swipe_epoch */
+static int32_t  g_fn_pending_flip;  /* -1, 0, +1 queued by touch digitizer */
 static void    *g_fn_screen;
 static void    *g_fn_setting_screen;
-static struct r5_fn_swipe_state g_fn_swipe;
+static struct r5_fn_swipe_state g_fn_swipe; /* touch-thread-only */
 
 static void fn_ensure_init(void) {
     if (LOAD(&g_fn_inited)) return;
@@ -237,9 +265,17 @@ static void fn_ensure_init(void) {
 }
 
 static void fn_reset_swipe(void) {
-    g_fn_swipe.active = 0u;
-    g_fn_swipe.consumed = 0u;
+    __atomic_fetch_add(&g_fn_swipe_epoch, 1u, __ATOMIC_RELEASE);
     STORE(&g_fn_pending_flip, 0);
+}
+
+static void fn_touch_sync_epoch(void) {
+    uint32_t ep = LOAD(&g_fn_swipe_epoch);
+    if (ep != g_fn_touch_epoch) {
+        g_fn_touch_epoch = ep;
+        g_fn_swipe.active = 0u;
+        g_fn_swipe.consumed = 0u;
+    }
 }
 
 unsigned r5_fn_active_page(void) {
@@ -276,24 +312,36 @@ static void fn_flip_page_ui(int delta) {
         ? ((cur + R5_FN_PAGE_COUNT - 1u) % R5_FN_PAGE_COUNT)
         : ((cur + 1u) % R5_FN_PAGE_COUNT);
     STORE(&g_fn_page, next);
-    STORE(&g_fn_dirty, 1u);
     __atomic_fetch_add(&g_fn_ui_rev, 1u, __ATOMIC_RELEASE);
 
     void *scr = LOAD(&g_fn_screen);
     if (scr != 0) {
+        /* Re-enable all 12 Fn tile widgets (0x0d..0x18) before refresh_tiles so slots that were
+         * empty (0x575) on the previous page become selectable again on the new page. */
+        for (uint32_t wid = 0x0du; wid <= 0x18u; wid++) {
+            r5_fn_native_set_tile_disabled((uint8_t *)scr + 0x1a0u, wid, 0u);
+        }
         r5_fn_native_refresh_tiles(scr);
         r5_fn_native_refresh_focus(scr);
-        r5_fn_native_notify_apid(0x7adu);
-        r5_fn_native_notify_apid(0x7b9u);
+        {
+            uint64_t lock_tok[4] = {0, 0, 0, 0};
+            r5_fn_native_apid_lock(lock_tok);
+            r5_fn_native_notify_apid(0x7adu);
+            r5_fn_native_notify_apid(0x7b9u);
+            r5_fn_native_apid_unlock(lock_tok);
+        }
         r5_ui_native_request_present_draw();
         return;
     }
 
     if (LOAD(&g_fn_setting_screen) != 0) {
+        uint64_t lock_tok[4] = {0, 0, 0, 0};
+        r5_fn_native_apid_lock(lock_tok);
         for (uint32_t i = 0u; i < R5_FN_SLOT_COUNT; i++) {
             r5_fn_native_notify_apid(0x7adu + i);
             r5_fn_native_notify_apid(0x7b9u + i);
         }
+        r5_fn_native_apid_unlock(lock_tok);
         r5_ui_native_request_present_draw();
     }
 }
@@ -446,6 +494,7 @@ static int fn_any_active(void) {
 }
 
 uint64_t r5_fn_touch_move_down(void *sys, uint32_t dev, int32_t x, int32_t y, const void *t) {
+    fn_touch_sync_epoch();
     int active = fn_any_active();
     (void)r5_fn_swipe_step(&g_fn_swipe, R5_FN_TOUCH_DOWN, x, y, active, 0, 0);
     return r5_fn_native_post_mouse_move(sys, dev, x, y, t);
@@ -456,6 +505,7 @@ uint64_t r5_fn_touch_press(void *sys, uint32_t dev, uint32_t btn, const void *t)
 }
 
 uint64_t r5_fn_touch_move_drag(void *sys, uint32_t dev, int32_t x, int32_t y, const void *t) {
+    fn_touch_sync_epoch();
     int delta = 0, cancel = 0;
     (void)r5_fn_swipe_step(&g_fn_swipe, R5_FN_TOUCH_DRAG, x, y, fn_any_active(), &delta, &cancel);
     if (delta != 0) STORE(&g_fn_pending_flip, delta);
@@ -464,6 +514,7 @@ uint64_t r5_fn_touch_move_drag(void *sys, uint32_t dev, int32_t x, int32_t y, co
 }
 
 uint64_t r5_fn_touch_move_up(void *sys, uint32_t dev, int32_t x, int32_t y, const void *t) {
+    fn_touch_sync_epoch();
     int delta = 0, cancel = 0;
     (void)r5_fn_swipe_step(&g_fn_swipe, R5_FN_TOUCH_UP, x, y, fn_any_active(), &delta, &cancel);
     if (delta != 0) STORE(&g_fn_pending_flip, delta);
@@ -472,6 +523,7 @@ uint64_t r5_fn_touch_move_up(void *sys, uint32_t dev, int32_t x, int32_t y, cons
 }
 
 uint64_t r5_fn_touch_release(void *sys, uint32_t dev, uint32_t btn, const void *t) {
+    fn_touch_sync_epoch();
     g_fn_swipe.active = 0u;
     g_fn_swipe.consumed = 0u;
     return r5_fn_native_post_mouse_release(sys, dev, btn, t);
@@ -520,7 +572,8 @@ static void fn_emmc_save(void) {
     struct fn_store s = {0};
     uint8_t buf[R5_FN_CFG_SIZE];
     if (fn_store_begin(&s)) return;
-    r5_fn_encode_cfg(r5_fn_active_page(), g_fn_still, g_fn_movie, buf);
+    /* Persist Page 2/3 assignments only; cold boot always opens stock Page 1 (0). */
+    r5_fn_encode_cfg(0u, g_fn_still, g_fn_movie, buf);
     (void)s.dir.api.unlinkat(s.dir.fd, FN_CFG_PENDING, 0);
     int fd = s.dir.api.openat(s.dir.fd, FN_CFG_PENDING, 0x80c1, 0600);
     if (fd >= 0) {
@@ -560,7 +613,9 @@ void r5_fn_boot(void) {
                     g_fn_movie[p][i] = mp[p][i];
                 }
             }
-            STORE(&g_fn_page, pg);
+            /* Always start cold boot on stock Page 1 (idx 0) for guaranteed recovery. */
+            (void)pg;
+            STORE(&g_fn_page, 0u);
         }
         fn_store_end(&s);
         STORE(&g_fn_boot_done, 1u);

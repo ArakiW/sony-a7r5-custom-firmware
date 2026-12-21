@@ -6,7 +6,7 @@
 .global r5_filter_menu_icon_query434
 .type r5_filter_menu_icon_query434,@function
 r5_filter_menu_icon_query434:
- cmp w1, #0x443
+ cmp w1, #0x430
  b.eq 2f
  cmp w1, #0x635
  b.eq 2f

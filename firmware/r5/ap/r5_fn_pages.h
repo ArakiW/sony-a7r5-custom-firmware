@@ -5,10 +5,10 @@
 #include <stdint.h>
 
 /* ============================================================================
- * Ver. 4.14 3-Page (36-Slot) Swipe Fn Menu (r5_fn_pages):
- *  - Page 1 (idx 0, slots  1..12): Stock Sony NVRAM (100% untouched!)
- *  - Page 2 (idx 1, slots 13..24): eMMC FN3CFG.BIN, pre-populated with all 12 custom features
- *  - Page 3 (idx 2, slots 25..36): eMMC FN3CFG.BIN, pre-populated with 12 native photography tools
+ * Ver. 4.15 3-Page (36-Slot) Swipe Fn Menu (r5_fn_pages):
+ *  - Page 1 (idx 0, slots  1..12): Stock Sony NVRAM (100% untouched; always default on cold boot)
+ *  - Page 2 (idx 1, slots 13..24): eMMC FN3CFG.BIN v2, pre-populated with all 12 custom features
+ *  - Page 3 (idx 2, slots 25..36): eMMC FN3CFG.BIN v2, pre-populated with 12 verified native Fn slots
  *  - Flip via Touch Swipe Left/Right inside SCREEN_FN or Fn菜单设置, OR Trash/C4 (0x02030001)
  *  - Fully editable inside native 设置 -> 操作自定义 -> Fn 菜单设置 (Page 1 -> NVRAM, Page 2/3 -> eMMC)
  * ============================================================================ */
@@ -16,7 +16,7 @@
 #define R5_FN_PAGE_COUNT 3u
 #define R5_FN_SLOT_COUNT 12u
 #define R5_FN_CFG_MAGIC  0x50334E46u /* "FN3P" */
-#define R5_FN_CFG_VER    1u
+#define R5_FN_CFG_VER    2u
 #define R5_FN_CFG_SIZE   224u
 #define R5_FN_SWIPE_MIN_DX 72
 
