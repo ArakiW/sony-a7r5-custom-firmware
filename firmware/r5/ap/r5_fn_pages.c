@@ -91,7 +91,7 @@ static const uint16_t k_movie_allowed[63] = {
 };
 
 int r5_fn_slot_allowed(uint32_t slot, int is_movie) {
-    if (slot == 0x430u || (slot >= 0x635u && slot <= 0x644u && slot != 0x642u)) return 1;
+    if (slot == 0x430u || (slot >= 0x635u && slot <= 0x644u)) return 1;
     if (slot > 0xffffu) return 0;
     const uint16_t *tbl = is_movie ? k_movie_allowed : k_still_allowed;
     size_t lo = 0u, hi = is_movie ? (sizeof(k_movie_allowed) / sizeof(k_movie_allowed[0]))

@@ -13,6 +13,7 @@
 struct r5_og_cp_ram {
     uint32_t raw_bit_mode;     /* 0=Auto, 1=Force 14b, 2=Force 12b */
     uint32_t elec_burst_boost; /* 0=Stock, 1=Elec Hi+ Boost (Mech/EFCS hard-locked <= 10 fps) */
+    uint32_t s1_hires_lv;      /* 0=Stock 120/240Hz V-skip, 1=Lock 3x3 3168x2112 @ 60fps (0x5020/0x5021) */
 };
 
 _Static_assert(sizeof(struct r5_og_cp_ram) <= 12288u, "r5_og_cp_ram must fit in 12 KiB RW2");
@@ -21,19 +22,45 @@ _Static_assert(sizeof(struct r5_og_cp_ram) <= 12288u, "r5_og_cp_ram must fit in 
 struct r5_og_cp_ram g_og_cp_ram;
 
 /* Unified VIDB config entry point called from RX1 wfm2_cp_on_orient_msg. */
-void r5_vidb_cp_set(uint32_t flags, uint32_t raw_bit, uint32_t burst, uint32_t og_dsq) {
+void r5_vidb_cp_set(uint32_t flags, uint32_t raw_bit, uint32_t burst, uint32_t s1_hires) {
     struct r5_og_cp_ram *r = &g_og_cp_ram;
-    (void)og_dsq;
     if ((flags & VIDB_F_RAW_BIT) != 0u && raw_bit < VIDB_RAWBIT_COUNT) {
         __atomic_store_n(&r->raw_bit_mode, raw_bit, __ATOMIC_RELEASE);
     }
     if ((flags & VIDB_F_BURST_BOOST) != 0u && burst < VIDB_BURST_COUNT) {
         __atomic_store_n(&r->elec_burst_boost, burst, __ATOMIC_RELEASE);
     }
+    if ((flags & VIDB_F_S1_HIRES) != 0u && s1_hires < VIDB_S1_COUNT) {
+        __atomic_store_n(&r->s1_hires_lv, s1_hires, __ATOMIC_RELEASE);
+    }
 }
 
 uint32_t r5_burst_get_bit_mode(void) {
     return __atomic_load_n(&g_og_cp_ram.raw_bit_mode, __ATOMIC_ACQUIRE);
+}
+
+/* Ver. 4.27 Half-Shutter High-Res LiveView Lock (hooked at sole 0x00af746e callsite 0x004a0876).
+ * When enabled, maps V-7x/V-13x line-skipped Still LV modes (0x5000/0x5200/0x5400 & APS-C
+ * 0x5001/0x5201/0x5401) and S1 3x3 aliases (0x5002/0x5004) to native IMX451 3x3 60fps full-PDAF
+ * modes 0x5020 (FF 3168x2112) / 0x5021 (APS-C). Leaves 0x8000 Focus Magnifier, Movie, and StillCap untouched. */
+uint32_t r5_s1_hires_adjust(uint32_t mode) {
+    if (__atomic_load_n(&g_og_cp_ram.s1_hires_lv, __ATOMIC_ACQUIRE) == 0u) {
+        return mode;
+    }
+    switch (mode) {
+    case 0x5000u:
+    case 0x5002u:
+    case 0x5200u:
+    case 0x5400u:
+        return 0x5020u;
+    case 0x5001u:
+    case 0x5004u:
+    case 0x5201u:
+    case 0x5401u:
+        return 0x5021u;
+    default:
+        return mode;
+    }
 }
 
 /* Electronic Hi+ burst interval uncapper (hooked at 0x00ae9890 after stock 0x00483eac).

@@ -52,3 +52,19 @@ r5_burst_interval_hook:
     bl      r5_burst_interval_adjust
     pop     {r4, pc}
     .ltorg
+
+/* 3. Ver. 4.27 Half-Shutter High-Res LiveView hook at 0x004a0876 (BL, replaces bl #0x00af746e)
+ *    Preserves r0, r2, r3, lr and exact stack [sp+0]=crop, [sp+4]=outptr, adjusts r1=mode,
+ *    then tail-jumps into stock 0x00af746e so 60fps callback (0x4ae9a9/0x4ad8dd) & 0xaf7610 run natively. */
+.section .text.r5_s1_hires_lv_hook,"ax",%progbits
+.balign 4
+.global r5_s1_hires_lv_hook
+.thumb_func
+r5_s1_hires_lv_hook:
+    push    {r0, r2, r3, lr}
+    mov     r0, r1
+    bl      r5_s1_hires_adjust
+    mov     r1, r0
+    pop     {r0, r2, r3, lr}
+    ldr     pc, =0x00af746f
+    .ltorg

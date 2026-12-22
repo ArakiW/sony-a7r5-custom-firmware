@@ -30,11 +30,7 @@ int main(void) {
     assert(!r5_fn_slot_allowed(0x1e9u, 0) && r5_fn_slot_allowed(0x1e9u, 1)); /* SelectLUT Movie-only */
     assert(!r5_fn_slot_allowed(0x429u, 0) && r5_fn_slot_allowed(0x429u, 1)); /* DisplayLUT Movie-only */
     for (uint32_t m = 0x635u; m <= 0x644u; m++) {
-        if (m == 0x642u) {
-            assert(!r5_fn_slot_allowed(m, 0) && !r5_fn_slot_allowed(m, 1));
-        } else {
-            assert(r5_fn_slot_allowed(m, 0) && r5_fn_slot_allowed(m, 1));
-        }
+        assert(r5_fn_slot_allowed(m, 0) && r5_fn_slot_allowed(m, 1));
     }
     assert(!r5_fn_slot_allowed(0x645u, 0) && !r5_fn_slot_allowed(0x645u, 1));
     assert(!r5_fn_slot_allowed(0x646u, 0) && !r5_fn_slot_allowed(0x646u, 1));

@@ -693,7 +693,7 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
     if (p[0] == VIDB_IPC_TAG && n == VIDB_SET_CFG_LEN && lwb_get32(p + 4u) == VIDB_MAGIC) {
         if (p[1] == VIDB_IPC_VER && p[2] == VIDB_OP_SET_CFG && lwb_get32(p + 12u) == lwb_fnv(p, n, 1u)) {
             __atomic_store_n(&g_wfm2_cp_state.og_active, 0u, __ATOMIC_RELEASE);
-            r5_vidb_cp_set(p[3], p[16], p[17], 0u);
+            r5_vidb_cp_set(p[3], p[16], p[17], p[18]);
         }
         return 1u;
     }

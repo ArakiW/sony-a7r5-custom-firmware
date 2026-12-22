@@ -52,7 +52,7 @@ static uint32_t fnv1a_skip(const uint8_t *p, size_t n, size_t skip_off) {
 /* ---------------- Pure Host-Testable VIDBST.BIN Codec ---------------- */
 
 void r5_vidbst_encode_file(uint8_t og_en, uint8_t rawbit, uint8_t burst, uint8_t dsq,
-                           uint8_t out[VIDB_FILE_SIZE]) {
+                           uint8_t s1hires, uint8_t out[VIDB_FILE_SIZE]) {
     for (size_t i = 0; i < VIDB_FILE_SIZE; i++) out[i] = 0u;
     v_put32(out + 0u, VIDB_MAGIC);
     v_put32(out + 4u, VIDB_VERSION);
@@ -60,6 +60,7 @@ void r5_vidbst_encode_file(uint8_t og_en, uint8_t rawbit, uint8_t burst, uint8_t
     out[13] = (rawbit < VIDB_RAWBIT_COUNT) ? rawbit : 0u;
     out[14] = (burst < VIDB_BURST_COUNT) ? burst : 0u;
     out[15] = (dsq < VIDB_DSQ_COUNT) ? dsq : 0u;
+    out[16] = (s1hires < VIDB_S1_COUNT) ? s1hires : 0u;
     v_put32(out + 8u, fnv1a_skip(out, VIDB_FILE_SIZE, 8u));
 }
 
@@ -72,6 +73,7 @@ int r5_vidbst_decode_file(const uint8_t *in, size_t len, struct r5_vidbst_file *
     if (in[13] >= VIDB_RAWBIT_COUNT) return -1;
     if (in[14] >= VIDB_BURST_COUNT) return -1;
     if (in[15] >= VIDB_DSQ_COUNT) return -1;
+    if (in[16] >= VIDB_S1_COUNT) return -1;
     out->magic = VIDB_MAGIC;
     out->version = VIDB_VERSION;
     out->crc32 = v_get32(in + 8u);
@@ -79,13 +81,15 @@ int r5_vidbst_decode_file(const uint8_t *in, size_t len, struct r5_vidbst_file *
     out->raw_bit_mode = in[13];
     out->elec_burst_boost = in[14];
     out->dsq_mode = in[15];
-    for (unsigned i = 0; i < 16u; i++) out->reserved[i] = in[16u + i];
+    out->s1_hires_lv = in[16];
+    for (unsigned i = 0; i < 15u; i++) out->reserved[i] = in[17u + i];
     return 0;
 }
 
 #ifndef R5_VIDBST_HOST_TEST
 
 /* ---------------- Resident AP State ---------------- */
+static uint32_t g_s1hires_lv;
 static uint32_t g_rawbit_mode;
 static uint32_t g_burst_boost;
 
@@ -94,24 +98,29 @@ static uint32_t g_sync_dirty;
 static uint32_t g_sync_seq;
 static uint32_t g_boot_done;
 
+static uint32_t g_s1hires_rev, g_s1hires_gui_rev;
 static uint32_t g_rawbit_rev, g_rawbit_gui_rev;
 static uint32_t g_burst_rev, g_burst_gui_rev;
 
 /* ---------------- Live State Getters ---------------- */
-uint32_t r5_vidbst_og_enabled(void)    { return 0u; }
-uint32_t r5_vidbst_rawbit_mode(void)   { uint32_t v = LOAD(&g_rawbit_mode); return v < VIDB_RAWBIT_COUNT ? v : 0u; }
-uint32_t r5_vidbst_burst_enabled(void) { return LOAD(&g_burst_boost) ? 1u : 0u; }
-uint32_t r5_vidbst_dsq_mode(void)      { return 0u; }
+uint32_t r5_vidbst_og_enabled(void)      { return 0u; }
+uint32_t r5_vidbst_s1hires_enabled(void) { return LOAD(&g_s1hires_lv) ? 1u : 0u; }
+uint32_t r5_vidbst_rawbit_mode(void)     { uint32_t v = LOAD(&g_rawbit_mode); return v < VIDB_RAWBIT_COUNT ? v : 0u; }
+uint32_t r5_vidbst_burst_enabled(void)   { return LOAD(&g_burst_boost) ? 1u : 0u; }
+uint32_t r5_vidbst_dsq_mode(void)        { return 0u; }
 
-/* ---------------- Native Menus (0x643 & 0x644) ---------------- */
+/* ---------------- Native Menus (0x642, 0x643 & 0x644) ---------------- */
 struct vidb_pair { uint64_t key; const void *pointer; };
-unsigned char r5_rawbit_menu_descriptor[0xc0] __attribute__((aligned(8)));
-unsigned char r5_burst_menu_descriptor[0xc0]  __attribute__((aligned(8)));
+unsigned char r5_s1hires_menu_descriptor[0xc0] __attribute__((aligned(8)));
+unsigned char r5_rawbit_menu_descriptor[0xc0]  __attribute__((aligned(8)));
+unsigned char r5_burst_menu_descriptor[0xc0]   __attribute__((aligned(8)));
 
-static unsigned char g_rawbit_rows[R5_RAWBIT_ROW_COUNT][0x80] __attribute__((aligned(8)));
-static unsigned char g_burst_rows[R5_BURST_ROW_COUNT][0x80]   __attribute__((aligned(8)));
+static unsigned char g_s1hires_rows[R5_S1HIRES_ROW_COUNT][0x80] __attribute__((aligned(8)));
+static unsigned char g_rawbit_rows[R5_RAWBIT_ROW_COUNT][0x80]   __attribute__((aligned(8)));
+static unsigned char g_burst_rows[R5_BURST_ROW_COUNT][0x80]     __attribute__((aligned(8)));
 
-static struct vidb_pair g_menu_pairs[2];
+static struct vidb_pair g_menu_pairs[3];
+static struct vidb_pair g_s1hires_row_pairs[R5_S1HIRES_ROW_COUNT];
 static struct vidb_pair g_rawbit_row_pairs[R5_RAWBIT_ROW_COUNT];
 static struct vidb_pair g_burst_row_pairs[R5_BURST_ROW_COUNT];
 static unsigned g_menus_init;
@@ -142,6 +151,19 @@ void r5_vidbst_force_burst_off(void) {
         STORE(&g_sync_dirty, 1u);
         __atomic_fetch_add(&g_burst_rev, 1u, __ATOMIC_RELEASE);
     }
+}
+
+static unsigned s1hires_selected(void) {
+    return LOAD(&g_s1hires_lv) ? 1u : 0u;
+}
+static int s1hires_commit(unsigned raw) {
+    unsigned n = (raw - R5_S1HIRES_ROW_FIRST < R5_S1HIRES_ROW_COUNT) ? (raw - R5_S1HIRES_ROW_FIRST) : raw;
+    if (n >= R5_S1HIRES_ROW_COUNT) return -1;
+    STORE(&g_s1hires_lv, n ? 1u : 0u);
+    STORE(&g_cfg_dirty, 1u);
+    STORE(&g_sync_dirty, 1u);
+    __atomic_fetch_add(&g_s1hires_rev, 1u, __ATOMIC_RELEASE);
+    return 0;
 }
 
 static unsigned rawbit_selected(void) {
@@ -234,32 +256,44 @@ static void vidb_menus_init(void) {
                        R5_BURST_MENU_ID, R5_BURST_ROW_FIRST, R5_BURST_ROW_COUNT,
                        R5_BURST_TITLE_RESOURCE, R5_BURST_NAME_RESOURCE, R5_BURST_HELP_RESOURCE, R5_BURST_ICON_ID,
                        burst_selected, burst_commit, r5_vidbst_burst_blocked);
+    init_one_vidb_menu(r5_s1hires_menu_descriptor, g_s1hires_rows, g_s1hires_row_pairs, &g_menu_pairs[2],
+                       R5_S1HIRES_MENU_ID, R5_S1HIRES_ROW_FIRST, R5_S1HIRES_ROW_COUNT,
+                       R5_S1HIRES_TITLE_RESOURCE, R5_S1HIRES_NAME_RESOURCE, R5_S1HIRES_HELP_RESOURCE, R5_S1HIRES_ICON_ID,
+                       s1hires_selected, s1hires_commit, ret_not_blocked);
     STORE(&g_menus_init, 1u);
 }
 
 void r5_vidbst_menu_register_extra(void *m) {
     vidb_menus_init();
-    r5_native_menu_insert(m, g_menu_pairs, g_menu_pairs + 2);
+    r5_native_menu_insert(m, g_menu_pairs, g_menu_pairs + 3);
 }
 
 void r5_vidbst_rows_register_extra(void *m) {
     vidb_menus_init();
+    r5_native_row_insert(m, g_s1hires_row_pairs, g_s1hires_row_pairs + R5_S1HIRES_ROW_COUNT);
     r5_native_row_insert(m, g_rawbit_row_pairs, g_rawbit_row_pairs + R5_RAWBIT_ROW_COUNT);
     r5_native_row_insert(m, g_burst_row_pairs, g_burst_row_pairs + R5_BURST_ROW_COUNT);
 }
 
 unsigned r5_vidbst_menu_row_available(unsigned id) {
+    if (id - R5_S1HIRES_ROW_FIRST < R5_S1HIRES_ROW_COUNT) return 1u;
     if (id - R5_RAWBIT_ROW_FIRST < R5_RAWBIT_ROW_COUNT) return 1u;
     if (id - R5_BURST_ROW_FIRST < R5_BURST_ROW_COUNT) return !r5_vidbst_burst_blocked();
     return 0u;
 }
 
 unsigned r5_vidbst_row_parent(unsigned id) {
+    if (id - R5_S1HIRES_ROW_FIRST < R5_S1HIRES_ROW_COUNT) return R5_S1HIRES_MENU_ID;
     if (id - R5_RAWBIT_ROW_FIRST < R5_RAWBIT_ROW_COUNT) return R5_RAWBIT_MENU_ID;
     if (id - R5_BURST_ROW_FIRST < R5_BURST_ROW_COUNT) return R5_BURST_MENU_ID;
     return 0u;
 }
 
+unsigned r5_vidbst_s1hires_gui_changed(void) {
+    uint32_t r = LOAD(&g_s1hires_rev);
+    if (r == g_s1hires_gui_rev) return 0u;
+    g_s1hires_gui_rev = r; return 1u;
+}
 unsigned r5_vidbst_rawbit_gui_changed(void) {
     uint32_t r = LOAD(&g_rawbit_rev);
     if (r == g_rawbit_gui_rev) return 0u;
@@ -272,6 +306,13 @@ unsigned r5_vidbst_burst_gui_changed(void) {
 }
 
 const char *r5_vidbst_menu_text(unsigned id) {
+    /* 0x642: Half-Shutter High-Res LiveView Lock */
+    if (id == R5_S1HIRES_TITLE_RESOURCE) return "半按高清取景";
+    if (id == R5_S1HIRES_NAME_RESOURCE + 0u) return "关 (原厂追焦优先)";
+    if (id == R5_S1HIRES_NAME_RESOURCE + 1u) return "开 (锁定高清60fps)";
+    if (id == R5_S1HIRES_HELP_RESOURCE)
+        return "半按快门对焦时锁定3×3高清60fps取景，彻底消除变糊与锯齿；极限追焦时可关闭恢复120/240Hz采样";
+
     /* 0x643: RAW Bit-Depth */
     if (id == R5_RAWBIT_TITLE_RESOURCE) return "RAW 色深模式";
     if (id == R5_RAWBIT_NAME_RESOURCE + 0u) return "原厂自动";
@@ -359,6 +400,7 @@ static void save_cfg_emmc(void) {
                           (uint8_t)LOAD(&g_rawbit_mode),
                           (uint8_t)LOAD(&g_burst_boost),
                           0u,
+                          (uint8_t)LOAD(&g_s1hires_lv),
                           buf);
     (void)vidb_emmc_atomic_write(&s.dir, buf);
     vidb_store_end(&s);
@@ -370,12 +412,12 @@ static void send_vidb_cp(void) {
     pkt[0] = VIDB_IPC_TAG;
     pkt[1] = VIDB_IPC_VER;
     pkt[2] = VIDB_OP_SET_CFG;
-    pkt[3] = (uint8_t)(VIDB_F_RAW_BIT | VIDB_F_BURST_BOOST);
+    pkt[3] = (uint8_t)(VIDB_F_RAW_BIT | VIDB_F_BURST_BOOST | VIDB_F_S1_HIRES);
     v_put32(pkt + 4u, VIDB_MAGIC);
     v_put32(pkt + 8u, ++g_sync_seq);
     pkt[16] = (uint8_t)r5_vidbst_rawbit_mode();
     pkt[17] = (uint8_t)r5_vidbst_burst_enabled();
-    pkt[18] = 0u;
+    pkt[18] = (uint8_t)r5_vidbst_s1hires_enabled();
     pkt[19] = 0u;
     v_put32(pkt + 12u, fnv1a_skip(pkt, VIDB_SET_CFG_LEN, 12u));
     if (r5_native_ap_send(0, pkt, VIDB_SET_CFG_LEN) != 0) {
@@ -397,6 +439,7 @@ void r5_vidbst_boot(int cold) {
             struct r5_vidbst_file parsed;
             if (vidb_emmc_read(&s.dir, buf, &got_len) == 0 &&
                 r5_vidbst_decode_file(buf, got_len, &parsed) == 0) {
+                STORE(&g_s1hires_lv, parsed.s1_hires_lv);
                 STORE(&g_rawbit_mode, parsed.raw_bit_mode);
                 STORE(&g_burst_boost, parsed.elec_burst_boost);
                 if (parsed.og_enable != 0u || parsed.dsq_mode != 0u) {
@@ -404,16 +447,18 @@ void r5_vidbst_boot(int cold) {
                     STORE(&g_cfg_dirty, 1u);
                 }
             } else {
+                STORE(&g_s1hires_lv, 0u);
                 STORE(&g_rawbit_mode, 0u);
                 STORE(&g_burst_boost, 0u);
             }
             vidb_store_end(&s);
             STORE(&g_boot_done, 1u);
+            __atomic_fetch_add(&g_s1hires_rev, 1u, __ATOMIC_RELEASE);
             __atomic_fetch_add(&g_rawbit_rev, 1u, __ATOMIC_RELEASE);
             __atomic_fetch_add(&g_burst_rev, 1u, __ATOMIC_RELEASE);
         }
     }
-    /* Re-push CP RAW bit-depth & Burst state on both cold boot and warm wake. */
+    /* Re-push CP RAW bit-depth, Burst & S1 Hi-Res LV state on both cold boot and warm wake. */
     STORE(&g_sync_dirty, 1u);
 }
 

@@ -73,9 +73,10 @@ CP_DCAL_HOOKS = (
 # 4.25 Burst / BitDepth + Native 17^3 VFX MLUT CP veneer hooks (100% stock video/VDF/IMX451E)
 # Tuple: (hook_va, veneer_va, symbol_name, link_bool, preimage_hex, from_og_bool)
 CP_V418_VENEER_HOOKS = (
-    # Burst & RAW Bit-Depth (RX2)
+    # Burst & RAW Bit-Depth + Ver. 4.27 S1 Hi-Res LiveView (RX2)
     (0x00b05850, 0x00bef168, 'r5_burst_bitdepth_hook', False, '012822d1', True),
     (0x00ae9890, 0x00bef170, 'r5_burst_interval_hook', True, '9af50cf3', True),
+    (0x004a0876, 0x00bef1a0, 'r5_s1_hires_lv_hook', True, '56f2faf5', True),
     # Native 17^3 VFX MLUT (RX1)
     (0x00657074, 0x00bef178, 'r5_mlut_boot_bridge', True, 'c8f6dcfe', False),
     (0x00b4374e, 0x00bef180, 'r5_mlut_task_bridge', True, 'c9f539f4', False),

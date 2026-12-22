@@ -338,6 +338,10 @@ static uint64_t sound_menu_event(uint64_t controller,uint64_t message,uint64_t c
     ((F2)A(0x1bdfb0c))(controller,R5_DCAL_MENU_ID);
     dirty=1;
    }
+   if(r5_vidbst_s1hires_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_S1HIRES_MENU_ID);
+    dirty=1;
+   }
    if(r5_vidbst_rawbit_gui_changed()){
     ((F2)A(0x1bdfb0c))(controller,R5_RAWBIT_MENU_ID);
     dirty=1;

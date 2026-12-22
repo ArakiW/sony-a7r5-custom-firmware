@@ -17,7 +17,7 @@ from menu_parent423 import patch_menu_parent
 from patch_fn434 import apply_fn_patch
 RX,RW=0x8e90000,0x8ef0000
 CAPACITY=0x60000
-EXTRA_RX,EXTRA_BYTES=0x16d3ca8,22128
+EXTRA_RX,EXTRA_BYTES=0x16d3cc0,22104
 CREATE=(0x1db602c,0x1d0ae64,0x1da5d24,0x1d0bc64,0x1df4e50,0x1d0bb84,0x1d9ba18,0x1d1574c,0x1e179e0,0x1d15664)
 DRAW=(0x1db648c,0x1da61f8,0x1df5600)
 STARTUP_HOOKS=[('startup',0x18012e4,'60a26e39'),('initial',0x34dae68,'60c21091'),('completed',0x34e5140,'60c21091'),('media',0x33c3cd4,'a003168b'),('inbound',0x3554d4c,'20008052'),('power',0x35b2a78,'fd7bbba9')]
@@ -139,8 +139,8 @@ def main():
         edit(rel['sh_offset']+i*24+16,struct.pack('<q',symbols[symbol]),struct.pack('<q',addend),symbol)
     audit=dict(rx=RX,rw=RW,rx_bytes=len(code),bss_bytes=memory,symbols=symbols,relocations=relocations,sections=sections)
     image,rows,menu_report=patch_menu_parent(image,rxfile,code,audit,rx_capacity=CAPACITY);changes+=rows
-    plt=elf.get_section_by_name('.rela.plt');assert EXTRA_RX==plt['sh_addr']+336 and EXTRA_BYTES==plt['sh_size']-336
-    edit(plt['sh_offset']+336,extra['data'])
+    plt=elf.get_section_by_name('.rela.plt');assert EXTRA_RX==plt['sh_addr']+360 and EXTRA_BYTES==plt['sh_size']-360
+    edit(plt['sh_offset']+360,extra['data'])
     # Ver. 4.18 Cinema Line Big 6 Home Screen unlock (3 bytes, Arcane Lantern / lynchseattle)
     for b6va in (0x3efef62, 0x3efef63, 0x3efef67):
         edit(off(b6va), b'\x01', b'\x00', f'big6_{b6va:#x}')
@@ -211,31 +211,27 @@ def main():
         0x03fddb18, 0x03fe0e98, 0x03fe3498, 0x03fe3598, 0x03fe5e18, 0x03fe5f18,
     ):
         edit(off(rva), bytes.fromhex('cf040000'), bytes.fromhex('5c040000'), f'popup_hs10bit_row_{rva:#x}')
-    # Preserve native secondary identity for registered private menu IDs (0x635..0x644 excluding removed 0x642).
+    # Preserve native secondary identity for all 16 registered private menu IDs (0x635..0x644).
     at=align(menu_report['final_rx_bytes'],16);wrapper=RX+at;entry=0x1bd2020
-    delta=(0x5959000//4096)-((wrapper+28)//4096);assert -(1<<20)<=delta<(1<<20)
+    delta=(0x5959000//4096)-((wrapper+20)//4096);assert -(1<<20)<=delta<(1<<20)
     adrp=0x90000000|((delta&3)<<29)|(((delta>>2)&0x7ffff)<<5)
-    secondary=struct.pack('<7I',
-        0x7100003f|(0x642<<10),  # +0x00: cmp w1, #0x642 (removed -> stock fallback)
-        0x540000c0,              # +0x04: b.eq +24 (wrapper+28)
-        0x51000029|(0x635<<10),  # +0x08: sub w9, w1, #0x635
-        0x7100013f|(15<<10),     # +0x0c: cmp w9, #15 (0x635..0x644)
-        0x54000068,              # +0x10: b.hi +12 (wrapper+28)
-        0x2a0103e0,              # +0x14: mov w0, w1
-        0xd65f03c0               # +0x18: ret
-    )+struct.pack('<I',adrp)+branch(wrapper+32,entry+4)
-    # Whitelist active custom Fn slot values (0x430 -> Waveform 0x443, and 0x635..0x644 excl. 0x642) in Still/Movie Fn BK4
-    # validator (apid 0x07ad..0x07c4) so firmware updates and Fn Menu Settings accept them and reject removed 0x642/0x645.
+    secondary=struct.pack('<5I',
+        0x51000029|(0x635<<10),  # +0x00: sub w9, w1, #0x635
+        0x7100013f|(15<<10),     # +0x04: cmp w9, #15 (0x635..0x644)
+        0x54000068,              # +0x08: b.hi +12 (wrapper+20)
+        0x2a0103e0,              # +0x0c: mov w0, w1
+        0xd65f03c0               # +0x10: ret
+    )+struct.pack('<I',adrp)+branch(wrapper+24,entry+4)
+    # Whitelist active custom Fn slot values (0x430 -> Waveform 0x443, and 0x635..0x644 incl. 0x642 S1 Hi-Res LV)
+    # in Still/Movie Fn BK4 validator (apid 0x07ad..0x07c4) while rejecting removed 0x645.
     fn_val_at=align(at+len(secondary),16);fn_val_va=RX+fn_val_at;fn_val_orig=0x2905360
-    fn_slot_val=struct.pack('<7I',
+    fn_slot_val=struct.pack('<5I',
         0x7100001f|(0x430<<10),  # +0x00: cmp w0, #0x430 (Waveform Fn slot -> MID 0x443)
-        0x540000e0,              # +0x04: b.eq +28 (+0x20)
-        0x7100001f|(0x642<<10),  # +0x08: cmp w0, #0x642 (removed -> stock validator rejects)
-        0x54000080,              # +0x0c: b.eq +16 (+0x1c)
-        0x51000009|(0x635<<10),  # +0x10: sub w9, w0, #0x635
-        0x7100013f|(15<<10),     # +0x14: cmp w9, #15 (0x635..0x644)
-        0x54000049,              # +0x18: b.ls +8  (+0x20)
-    )+branch(fn_val_va+28,fn_val_orig,False)+struct.pack('<2I',0x52800020,0xd65f03c0)
+        0x540000a0,              # +0x04: b.eq +20 (+0x18)
+        0x51000009|(0x635<<10),  # +0x08: sub w9, w0, #0x635
+        0x7100013f|(15<<10),     # +0x0c: cmp w9, #15 (0x635..0x644)
+        0x54000049,              # +0x10: b.ls +8  (+0x18)
+    )+branch(fn_val_va+20,fn_val_orig,False)+struct.pack('<2I',0x52800020,0xd65f03c0)
     # Ver. 4.18 VFX MLUT HAITA validator stubs (cmp w0, #lim; cset w0, lo; ret) for 11 LUT APIDs
     mlut_val_at=align(fn_val_at+len(fn_slot_val),16)
     mlut_stubs=b''.join(struct.pack('<3I', 0x7100001f|(lim<<10), 0x1a9f27e0, 0xd65f03c0) for lim in (2, 3, 19))

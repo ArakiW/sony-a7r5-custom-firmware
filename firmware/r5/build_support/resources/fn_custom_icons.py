@@ -24,7 +24,7 @@ FN_CUSTOM_ICON_SPECS = (
     (0x02001E79, 'lenswb',  '副厂矫正 (WB)'),
     (0x02001E7A, 'shutter',   '自定义快门音'),
     (0x02001E7B, 'focus',     '自定义对焦音 (AF)'),
-    (0x02001E7C, 'opengate',  '3:2 Open Gate (OG32)'),
+    (0x02001E7C, 's1hires',   '半按高清取景 (HD60)'),
     (0x02001E7D, 'rawbit',    'RAW 色深模式 (14/12b)'),
     (0x02001E7E, 'burst',     '电子连拍加速 (Hi++)'),
     (0x02001E7F, 'desqueeze', '反挤压显示 (ANAM)'),
@@ -71,6 +71,7 @@ FONT_4X7 = {
     '2': ("0110", "1001", "0001", "0010", "0100", "1000", "1111"),
     '3': ("1110", "0001", "0001", "0110", "0001", "0001", "1110"),
     '4': ("0010", "0110", "1010", "1010", "1111", "0010", "0010"),
+    '6': ("0110", "1000", "1000", "1110", "1001", "1001", "0110"),
     '/': ("0001", "0001", "0010", "0010", "0100", "1000", "1000"),
     '+': ("0000", "0100", "0100", "1110", "0100", "0100", "0000"),
     'A': ("0110", "1001", "1001", "1111", "1001", "1001", "1001"),
@@ -343,18 +344,16 @@ def draw_icon(key):
         c.circle(44, 30, 10.5, thickness=2.1, v=2, start_deg=-48.0, end_deg=48.0)
         c.circle(44, 30, 16.5, thickness=2.1, v=1, start_deg=-52.0, end_deg=52.0)
 
-    elif key == 'opengate':
-        # Full-sensor 3:2 Open Gate frame with outward vertical expansion ticks + bold "OG32"
-        c.box(8, 9, 54, 42, t=2, v=2, round_corners=True)
-        # Subtle inner 16:9 crop lines (silver) showing full-gate vertical expansion
-        for gx in range(13, 57, 6):
-            c.rect(gx, 16, 3, 1, v=1)
-            c.rect(gx, 43, 3, 1, v=1)
-        # Up/down expansion arrows centered on top & bottom bars
-        c.rect(34, 11, 2, 4, v=2); c.rect(32, 12, 6, 1, v=2)
-        c.rect(34, 45, 2, 4, v=2); c.rect(32, 47, 6, 1, v=2)
-        tw = c.text_width('OG32', scale=2, gap=3, narrow=True)
-        c.text('OG32', (W - tw) // 2, 23, scale=2, gap=3, v=2, narrow=True)
+    elif key == 's1hires':
+        # Viewfinder focus corners + crisp centered "HD60" badge (Half-Shutter High-Res LiveView)
+        c.box(7, 10, 56, 40, t=2, v=1, round_corners=True)
+        # Bright outer AF viewfinder corner ticks
+        c.rect(11, 14, 7, 2, v=2); c.rect(11, 14, 2, 7, v=2)
+        c.rect(52, 14, 7, 2, v=2); c.rect(57, 14, 2, 7, v=2)
+        c.rect(11, 44, 7, 2, v=2); c.rect(11, 39, 2, 7, v=2)
+        c.rect(52, 44, 7, 2, v=2); c.rect(57, 39, 2, 7, v=2)
+        tw = c.text_width('HD60', scale=2, gap=3, narrow=True)
+        c.text('HD60', (W - tw) // 2, 23, scale=2, gap=3, v=2, narrow=True)
 
     elif key == 'rawbit':
         # Rounded sensor bit-depth card with top "RAW" tag + bold "14/12"
