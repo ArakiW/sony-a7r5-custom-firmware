@@ -7,6 +7,7 @@
 #include "r5_pro_tools.h"
 #include "r5_stack_runtime.h"
 #include "r5_dcal.h"
+#include "r5_video_burst.h"
 #include <stdint.h>
 #include <stddef.h>
 extern char r5_filter_page_anchor[];
@@ -337,6 +338,22 @@ static uint64_t sound_menu_event(uint64_t controller,uint64_t message,uint64_t c
     ((F2)A(0x1bdfb0c))(controller,R5_DCAL_MENU_ID);
     dirty=1;
    }
+   if(r5_vidbst_og_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_OG_MENU_ID);
+    dirty=1;
+   }
+   if(r5_vidbst_rawbit_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_RAWBIT_MENU_ID);
+    dirty=1;
+   }
+   if(r5_vidbst_burst_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_BURST_MENU_ID);
+    dirty=1;
+   }
+   if(r5_vidbst_dsq_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_DSQ_MENU_ID);
+    dirty=1;
+   }
    static unsigned last_constraint_sig;
    unsigned csig = r5_constraint_state_sig() | 0x80000000u;
    if(csig != last_constraint_sig){
@@ -346,6 +363,7 @@ static uint64_t sound_menu_event(uint64_t controller,uint64_t message,uint64_t c
     ((F2)A(0x1bdfb0c))(controller,R5_MEXP_MENU_ID);
     ((F2)A(0x1bdfb0c))(controller,R5_FSTACK_MENU_ID);
     ((F2)A(0x1bdfb0c))(controller,R5_PXSHIFT_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5_BURST_MENU_ID);
     dirty=1;
    }
    if(dirty)((F2)A(update))(presenter,1);

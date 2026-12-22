@@ -1,8 +1,8 @@
-/* Ver. 4.17 3-Page (36-Slot) Swipe Fn Menu + Cold-Boot SD Import (FN3CFG.BIN v3).
+/* Ver. 4.18 3-Page (36-Slot) Swipe Fn Menu + Cold-Boot SD Import (FN3CFG.BIN v3).
  * Supports full 3-page x 12-slot configuration for both Still & Movie via Web Configurator
  * (FN3CFG.BIN on SD root) without mutating Sony NVRAM serializers.
  * Every slot value is strictly validated against Sony A7R5 4.00 0x4a20348 (71 Still) and
- * 0x4a20850 (61 Movie) enabled Fn tables plus custom slots 0x430 & 0x635..0x641. */
+ * 0x4a20850 (63 Movie incl. unlocked 0x1e9 SelectLUT & 0x429 DisplayLUT) plus custom 0x430 & 0x635..0x645. */
 #include "r5_fn_pages.h"
 
 #ifndef R5_FN_HOST_TEST
@@ -80,18 +80,18 @@ static const uint16_t k_still_allowed[71] = {
     0x575u
 };
 
-static const uint16_t k_movie_allowed[61] = {
+static const uint16_t k_movie_allowed[63] = {
     0x022u, 0x04du, 0x0aeu, 0x0bau, 0x0bcu, 0x146u, 0x156u, 0x159u, 0x15bu, 0x16du,
     0x16eu, 0x170u, 0x181u, 0x182u, 0x186u, 0x187u, 0x188u, 0x189u, 0x197u, 0x1a0u,
     0x1b4u, 0x1beu, 0x1bfu, 0x1c0u, 0x1c3u, 0x1ccu, 0x1cdu, 0x1e0u, 0x1e1u, 0x1e5u,
-    0x1e6u, 0x1e8u, 0x1edu, 0x1eeu, 0x1efu, 0x1f0u, 0x1fcu, 0x1fdu, 0x200u, 0x20cu,
-    0x20du, 0x210u, 0x211u, 0x215u, 0x217u, 0x218u, 0x220u, 0x221u, 0x222u, 0x3e8u,
-    0x3f2u, 0x41bu, 0x427u, 0x428u, 0x443u, 0x4ebu, 0x4ecu, 0x4efu, 0x4f6u, 0x575u,
-    0x5aau
+    0x1e6u, 0x1e8u, 0x1e9u, 0x1edu, 0x1eeu, 0x1efu, 0x1f0u, 0x1fcu, 0x1fdu, 0x200u,
+    0x20cu, 0x20du, 0x210u, 0x211u, 0x215u, 0x217u, 0x218u, 0x220u, 0x221u, 0x222u,
+    0x3e8u, 0x3f2u, 0x41bu, 0x427u, 0x428u, 0x429u, 0x443u, 0x4ebu, 0x4ecu, 0x4efu,
+    0x4f6u, 0x575u, 0x5aau
 };
 
 int r5_fn_slot_allowed(uint32_t slot, int is_movie) {
-    if (slot == 0x430u || (slot >= 0x635u && slot <= 0x641u)) return 1;
+    if (slot == 0x430u || (slot >= 0x635u && slot <= 0x645u)) return 1;
     if (slot > 0xffffu) return 0;
     const uint16_t *tbl = is_movie ? k_movie_allowed : k_still_allowed;
     size_t lo = 0u, hi = is_movie ? (sizeof(k_movie_allowed) / sizeof(k_movie_allowed[0]))
@@ -137,19 +137,33 @@ void r5_fn_default_pages(uint32_t still_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
         0x16du, /* SteadyShot */
         0x159u, /* 录音音量 */
     };
-    /* Page 2 (slots 13..24): all 12 custom firmware features (Fn Slot Values!) */
-    static const uint32_t k_page2[R5_FN_SLOT_COUNT] = {
+    /* Page 2 (slots 13..24): Still vs Movie custom feature suites (Ver. 4.18) */
+    static const uint32_t k_still_page2[R5_FN_SLOT_COUNT] = {
         0x635u, /* 自定义滤镜 */
         0x63bu, /* 机内 Ultra HDR */
         0x63eu, /* 多重曝光(实时叠图) */
         0x63cu, /* 旁轴亮线模式 */
         0x63fu, /* 智能景深合成 */
         0x640u, /* 多帧高像素合成 */
+        0x643u, /* RAW 色深模式 (14/12-bit) */
+        0x644u, /* 电子连拍加速 (Hi++) */
         0x63du, /* 像素测光/色温表 */
         0x430u, /* 波形图显示 (Fn slot 0x430 -> Menu MID 0x443) */
         0x641u, /* 屏幕校色 */
         0x638u, /* 副厂矫正 */
-        0x636u, /* 自定义快门音 */
+    };
+    static const uint32_t k_movie_page2[R5_FN_SLOT_COUNT] = {
+        0x635u, /* 自定义滤镜 */
+        0x642u, /* 3:2 Open Gate */
+        0x645u, /* 反挤压显示 (De-Squeeze) */
+        0x429u, /* 显示 LUT (Display LUT, MID 0x43c) */
+        0x1e9u, /* 选择 LUT (Select LUT, MID 0x1f5) */
+        0x1e8u, /* 图片配置文件 (PPLUT1-4) */
+        0x430u, /* 波形图显示 (支持 3:2 比例) */
+        0x63du, /* 像素测光/色温表 */
+        0x641u, /* 屏幕校色 */
+        0x63cu, /* 旁轴亮线模式 */
+        0x638u, /* 副厂矫正 */
         0x639u, /* 自定义对焦音 */
     };
     /* Page 3 (slots 25..36): 12 Sony-verified Fn Slot Values */
@@ -184,8 +198,8 @@ void r5_fn_default_pages(uint32_t still_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
     for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
         still_p[0][i] = k_still_page1[i];
         movie_p[0][i] = k_movie_page1[i];
-        still_p[1][i] = k_page2[i];
-        movie_p[1][i] = k_page2[i];
+        still_p[1][i] = k_still_page2[i];
+        movie_p[1][i] = k_movie_page2[i];
         still_p[2][i] = k_still_page3[i];
         movie_p[2][i] = k_movie_page3[i];
     }

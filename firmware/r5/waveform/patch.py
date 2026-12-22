@@ -40,6 +40,12 @@ CP_RX_LIMIT = 0x01afb000
 CP_PAYLOAD_BYTES = CP_RX_LIMIT - CP_RX_START
 CP_RW = CP_RX_LIMIT
 CP_RW_LIMIT = 0x01afc000
+CP_OG_RX_START = 0x01afc000
+CP_OG_RX_LIMIT = 0x01afd000
+CP_OG_PAYLOAD_BYTES = CP_OG_RX_LIMIT - CP_OG_RX_START
+CP_OG_RW = CP_OG_RX_LIMIT
+CP_OG_RW_LIMIT = 0x01b00000
+CP_TOTAL_PAYLOAD_BYTES = CP_PAYLOAD_BYTES + CP_OG_PAYLOAD_BYTES
 CP_EARLY_LOADER_VA = 0x01aa3900
 CP_EARLY_LOADER_FILE_VA = 0x01199900
 CP_EARLY_LOADER_MAX = 0x700
@@ -61,10 +67,43 @@ CP_DCAL_HOOKS = (
     (0x005303fc, 0x00bef1e8, 'dcal_cp_mtx2_hook', '75f2bdf6'),
     (0x0053040c, 0x00bef1f0, 'dcal_cp_gamma_hook', '75f235f7'),
 )
+# 4.18 Burst / BitDepth + Native 17^3 VFX MLUT + Dynamic Open Gate CP veneer hooks
+# Tuple: (hook_va, veneer_va, symbol_name, link_bool, preimage_hex, from_og_bool)
+CP_V418_VENEER_HOOKS = (
+    # Burst & RAW Bit-Depth (RX2)
+    (0x00b05850, 0x00bef168, 'r5_burst_bitdepth_hook', False, '012822d1', True),
+    (0x00ae9890, 0x00bef170, 'r5_burst_interval_hook', True, '9af50cf3', True),
+    # Native 17^3 VFX MLUT (RX1)
+    (0x00657074, 0x00bef178, 'r5_mlut_boot_bridge', True, 'c8f6dcfe', False),
+    (0x00b4374e, 0x00bef180, 'r5_mlut_task_bridge', True, 'c9f539f4', False),
+    (0x00b73866, 0x00bef188, 'r5_mlut_frame_bridge', True, 'fef7ecfd', False),
+    (0x00b764f2, 0x00bef190, 'r5_mlut_preserve_bridge', True, 'faf7c0fd', False),
+    (0x00b764fc, 0x00bef198, 'r5_mlut_preserve_sub_bridge', True, 'fbf79afd', False),
+    # Dynamic 3:2 Open Gate CP (RX2)
+    (0x0095f9c6, 0x00bef1a0, 'r5_og_pobj_init_hook', False, '0cb080bd', True),
+    (0x00266916, 0x00bef1a8, 'r5_og_pic0_hook', False, '45f25060', True),
+    (0x00266b6a, 0x00bef1b0, 'r5_og_pic1_hook', False, '46f20820', True),
+    (0x0095f462, 0x00bef1b8, 'r5_og_regmat_hook', False, '42f2b440', True),
+    (0x008a15ec, 0x00bef1c0, 'r5_og_geom_hook', False, '8461d0bd', True),
+    (0x004b5940, 0x00bef208, 'r5_og_outsz_hook', False, 'd0f88800', True),
+    (0x001f0e82, 0x00bef210, 'r5_og_lcdfill_hook', False, '50f82200', True),
+    (0x00128560, 0x00bef4ac, 'r5_og_lcd0_hook', False, 'c0f2e802', True),
+    (0x00128e30, 0x00bef4b4, 'r5_og_lcd1_hook', False, 'c0f2e802', True),
+    (0x00129952, 0x00bef4bc, 'r5_og_lcd2_hook', False, 'c0f2e802', True),
+)
+# 5 stubbed ddl_VfxSetMlut* functions (38B each): in-place ldr.w pc (with 2B nop where addr%4==2)
+CP_MLUT_INPLACE_STUBS = (
+    (0x00b73064, 'r5_mlut_pre', '80b56f4684b00368'),
+    (0x00b7308a, 'r5_mlut_lookname', '80b56f4684b013680021'),
+    (0x00b730b0, 'r5_mlut_ei_gain', '80b56f4684b01368'),
+    (0x00b730d6, 'r5_mlut_user_lut', '80b56f4684b01b680021'),
+    (0x00b730fc, 'r5_mlut_off', '80b56f4684b00368'),
+)
 
 AP_SOURCES = ('wfm2_ap_hooks.S', 'wfm2_ap.c')
-CP_SOURCES = ('wfm2_cp_hooks.S', 'wfm2_cp.c')
-CP_FILES = (*CP_SOURCES, 'wfm2_cp_late_loader.S')
+CP_SOURCES = ('wfm2_cp_hooks.S', 'wfm2_cp.c', 'r5_vfx_mlut_hooks.S', 'r5_vfx_mlut.c')
+CP_OG_SOURCES = ('r5_opengate_cp_hooks.S', 'r5_opengate_cp.c')
+CP_FILES = (*CP_SOURCES, *CP_OG_SOURCES, 'r5_opengate_cp_data.h', 'wfm2_cp_late_loader.S')
 
 NATIVE_AP = {
     'ap_plt_memcpy': 0x016d9770,
@@ -552,7 +591,8 @@ def _patch_thumb_movw_movt(data, off, value, *, is_movt):
     struct.pack_into('<HH', data, off, hw1, hw2)
 
 
-def compile_cp(output, code_address=CP_RX_START, *, sources=CP_SOURCES, bindings=NATIVE_CP):
+def compile_cp(output, code_address=CP_RX_START, *, sources=CP_SOURCES, bindings=NATIVE_CP,
+               rw_base=CP_RW, rw_limit=CP_RW_LIMIT, max_code_bytes=CP_PAYLOAD_BYTES):
     compiler = _find_compiler()
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -611,10 +651,10 @@ def compile_cp(output, code_address=CP_RX_START, *, sources=CP_SOURCES, bindings
                 align = max(4 if (flags & 4) else 1, int(sec['sh_addralign']))
                 if sec['sh_type'] == 'SHT_NOBITS':
                     bss_off = _align(bss_off, align)
-                    va = CP_RW + bss_off
+                    va = rw_base + bss_off
                     bss_off += size
-                    if CP_RW + bss_off > CP_RW_LIMIT:
-                        raise ValueError('波形图 V2 CP 状态超出私有 RW 页')
+                    if rw_base + bss_off > rw_limit:
+                        raise ValueError(f'波形图 V2 CP 状态超出私有 RW 页：{rw_base + bss_off:#x} > {rw_limit:#x}')
                     sec_va[ix] = va
                 elif sec['sh_type'] == 'SHT_PROGBITS' and not (flags & 1):
                     pad = (-(code_address + len(code))) % align
@@ -638,9 +678,9 @@ def compile_cp(output, code_address=CP_RX_START, *, sources=CP_SOURCES, bindings
                 elif shndx == 'SHN_COMMON' and sym.name:
                     align = max(1, int(sym['st_value']))
                     bss_off = _align(bss_off, align)
-                    val = CP_RW + bss_off
+                    val = rw_base + bss_off
                     bss_off += int(sym['st_size'])
-                    if CP_RW + bss_off > CP_RW_LIMIT:
+                    if rw_base + bss_off > rw_limit:
                         raise ValueError('波形图 V2 CP COMMON 状态超出私有 RW 页')
                     local_syms[ix] = val
                     symbols[sym.name] = val
@@ -656,8 +696,8 @@ def compile_cp(output, code_address=CP_RX_START, *, sources=CP_SOURCES, bindings
 
     if len(code) == 0:
         raise ValueError('波形图 V2 CP 未生成可执行代码')
-    if len(code) > CP_PAYLOAD_BYTES:
-        raise ValueError(f'波形图 V2 CP 代码超出 8 KiB 预算：{code_address + len(code):#x} ({len(code)} B)')
+    if len(code) > max_code_bytes:
+        raise ValueError(f'波形图 V2 CP 代码超出 {max_code_bytes} B 预算：{code_address + len(code):#x} ({len(code)} B)')
 
     for oi, si, name, kind, off in pending:
         target = locals_list[oi].get(si, globals_.get(name))
@@ -691,12 +731,15 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         raise ValueError('波形图 V2 CP 需要 5 个常驻区长跳转跳板地址')
     fingerprints = _source_fingerprints(CP_FILES)
     for start, end, label in (
-            (CP_SOURCE, CP_SOURCE + CP_PAYLOAD_BYTES, '文件载荷'),
+            (CP_SOURCE, CP_SOURCE + CP_TOTAL_PAYLOAD_BYTES, '文件载荷(12 KiB RX1+RX2)'),
             (CP_EARLY_LOADER_FILE_VA, CP_EARLY_LOADER_FILE_VA + CP_EARLY_LOADER_MAX, 'ASPECT 尾部早期加载器空隙'),
             (CP_EARLY_STACK_LO, CP_EARLY_STACK_HI, 'CP 早期启动栈保护区'),
             (CP_ASPECT_DESC_VA, CP_ASPECT_DESC_VA + 8, '裁切状态只读描述符槽'),
             (CP_LENSWB_VENEER_VA, CP_LENSWB_VENEER_VA + 8, '镜头白平衡跳板槽'),
-            (0x00bef1c8, 0x00bef1f8, '屏幕校色 VPH 跳板槽')):
+            (0x00bef168, 0x00bef1c8, '4.18 Burst/MLUT/OG 跳板槽 A'),
+            (0x00bef1c8, 0x00bef1f8, '屏幕校色 VPH 跳板槽'),
+            (0x00bef208, 0x00bef218, '4.18 OpenGate 跳板槽 B'),
+            (0x00bef4ac, 0x00bef4c4, '4.18 OpenGate 跳板槽 C')):
         if current[start - CP_BASE:end - CP_BASE] != bytes(end - start):
             raise ValueError(f'波形图 V2 CP {label}已被占用：{start:#x}..{end:#x}')
 
@@ -709,9 +752,29 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
     for dcal_va, _veneer_va, _sym, before in CP_DCAL_HOOKS:
         if current[dcal_va - CP_BASE:dcal_va - CP_BASE + 4] != bytes.fromhex(before):
             raise ValueError(f'屏幕校色 CP 钩子前像不符：{dcal_va:#x}')
+    for hook_va, _veneer_va, _sym, _link, before, _from_og in CP_V418_VENEER_HOOKS:
+        if current[hook_va - CP_BASE:hook_va - CP_BASE + 4] != bytes.fromhex(before):
+            raise ValueError(f'4.18 CP 钩子前像不符：{hook_va:#x}')
+    for stub_va, _sym, before in CP_MLUT_INPLACE_STUBS:
+        raw_b = bytes.fromhex(before)
+        if current[stub_va - CP_BASE:stub_va - CP_BASE + len(raw_b)] != raw_b:
+            raise ValueError(f'4.18 MLUT 原地替换前像不符：{stub_va:#x}')
 
-    code, symbols, commands = compile_cp(assembly, CP_RX_START)
-    payload = code + bytes(CP_PAYLOAD_BYTES - len(code))
+    # Compile RX2 (Dynamic Open Gate CP) first so RX1 (wfm2_cp) can bind directly to r5_og_cp_set
+    og_code, og_symbols, og_commands = compile_cp(
+        Path(assembly) / 'og', CP_OG_RX_START,
+        sources=CP_OG_SOURCES, bindings={},
+        rw_base=CP_OG_RW, rw_limit=CP_OG_RW_LIMIT, max_code_bytes=CP_OG_PAYLOAD_BYTES,
+    )
+    rx1_bindings = {**NATIVE_CP, 'r5_vidb_cp_set': og_symbols['r5_vidb_cp_set'] | 1}
+    code, symbols, commands = compile_cp(
+        assembly, CP_RX_START,
+        sources=CP_SOURCES, bindings=rx1_bindings,
+        rw_base=CP_RW, rw_limit=CP_RW_LIMIT, max_code_bytes=CP_PAYLOAD_BYTES,
+    )
+    commands += og_commands
+    payload = code + bytes(CP_PAYLOAD_BYTES - len(code)) + og_code + bytes(CP_OG_PAYLOAD_BYTES - len(og_code))
+    assert len(payload) == CP_TOTAL_PAYLOAD_BYTES
     fnv = 2166136261
     for byte in payload:
         fnv = ((fnv ^ byte) * 16777619) & 0xffffffff
@@ -720,6 +783,7 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
             'wfm2_native_map': 0x00108768,
             'wfm2_native_icache_sync': 0x001081c4,
             'wfm2_rx': CP_RX_START,
+            'wfm2_og_rx': CP_OG_RX_START,
             'wfm2_source': CP_SOURCE,
             'wfm2_source_nor': 0xd0200000 + CP_SOURCE - CP_BASE,
             'wfm2_payload_fnv': fnv,
@@ -754,7 +818,7 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         + struct.pack('<I', 0xe12fff3c)  # blx ip
     )
 
-    put(CP_SOURCE, bytes(CP_PAYLOAD_BYTES), payload)
+    put(CP_SOURCE, bytes(CP_TOTAL_PAYLOAD_BYTES), payload)
     put(CP_EARLY_LOADER_FILE_VA, bytes(len(loader)), loader)
     put(CP_WFM2_SLOT_VA, wfm2_call_before, wfm2_call_after)
     if aspect_desc is not None:
@@ -778,6 +842,19 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         target_thumb = symbols[sym_name] | 1
         put(veneer_va, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb))
         put(dcal_va, bytes.fromhex(before), thumb_branch(dcal_va, veneer_va | 1, link=True))
+    # 4.18 Burst/BitDepth + VFX MLUT + Dynamic Open Gate veneer hooks
+    for hook_va, veneer_va, sym_name, link, before, from_og in CP_V418_VENEER_HOOKS:
+        sym_tbl = og_symbols if from_og else symbols
+        target_thumb = sym_tbl[sym_name] | 1
+        put(veneer_va, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb))
+        put(hook_va, bytes.fromhex(before), thumb_branch(hook_va, veneer_va | 1, link=link))
+    # 4.18 Native 17^3 VFX MLUT: 5 in-place ddl_VfxSetMlut* trampolines (align ldr.w pc to 4B!)
+    for stub_va, sym_name, before in CP_MLUT_INPLACE_STUBS:
+        target_thumb = symbols[sym_name] | 1
+        tramp = (bytes.fromhex('00bf') if (stub_va & 2) else b'') + bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb)
+        raw_b = bytes.fromhex(before)
+        assert len(tramp) == len(raw_b), f'MLUT stub tramp len mismatch @ {stub_va:#x}'
+        put(stub_va, raw_b, tramp)
 
     reverse = bytearray(candidate)
     for row in reversed(patches):
@@ -790,11 +867,13 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         raise ValueError('波形图 V2 CP 污染了早期启动栈区间 [0x109d5c, 0x109f28)')
     if symbols.get('g_wfm2_cp_state') != CP_RW:
         raise ValueError('波形图 V2 CP 状态结构地址与 RW 页首不符')
+    if og_symbols.get('g_og_cp_ram') != CP_OG_RW:
+        raise ValueError('4.18 Open Gate CP 状态结构地址与 RW2 页首不符')
     if _source_fingerprints(CP_FILES) != fingerprints:
         raise ValueError('波形图 V2 CP 构建期间源码发生变更')
 
     return bytes(candidate), {
-        'operation': 'waveform_display_v2_cp_477',
+        'operation': 'waveform_display_v2_cp_418',
         'implementation_status': 'OFFLINE_VERIFIED_DEVICE_UNTESTED',
         'camera_io': False,
         'source_sha256': hashlib.sha256(current).hexdigest(),
@@ -802,8 +881,13 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         'rx_va': CP_RX_START,
         'rx_limit': CP_RX_LIMIT,
         'code_bytes': len(code),
+        'og_rx_va': CP_OG_RX_START,
+        'og_rx_limit': CP_OG_RX_LIMIT,
+        'og_code_bytes': len(og_code),
         'rw_va': CP_RW,
         'rw_limit': CP_RW_LIMIT,
+        'og_rw_va': CP_OG_RW,
+        'og_rw_limit': CP_OG_RW_LIMIT,
         'aspect_desc_va': CP_ASPECT_DESC_VA,
         'aspect_desc_magic': aspect_desc[0] if aspect_desc is not None else CP_ASPECT_DESC_MAGIC,
         'aspect_desc_base': aspect_desc[1] if aspect_desc is not None else 0,
@@ -814,8 +898,8 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         'payload_bytes': len(payload),
         'payload_sha256': hashlib.sha256(payload).hexdigest(),
         'page_table_root': 0x1aa4000,
-        'symbols': symbols,
-        'bindings': NATIVE_CP,
+        'symbols': {**symbols, **og_symbols},
+        'bindings': rx1_bindings,
         'source_fingerprints': fingerprints,
         'patches': patches,
         'commands': commands,

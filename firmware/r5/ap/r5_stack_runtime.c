@@ -6,6 +6,7 @@
 
 #ifndef R5_STACK_HOST_TEST
 #include "r5_uhdr_runtime.h"
+#include "r5_video_burst.h"
 #include "r5_lut_directory.h"
 #include "r5_native_lut_directory.h"
 #include "r5_runtime_session.h"
@@ -153,6 +154,7 @@ int r5_stack_fstack_commit(unsigned raw) {
   r5_pro_force_mexp_off();
   r5_pro_force_rf_crop_off();
   r5_stack_force_pxshift_off();
+  r5_vidbst_force_burst_off();
  }
  return 0;
 }
@@ -177,6 +179,7 @@ int r5_stack_pxshift_commit(unsigned raw) {
   r5_pro_force_mexp_off();
   r5_pro_force_rf_crop_off();
   r5_stack_force_fstack_off();
+  r5_vidbst_force_burst_off();
  }
  return 0;
 }

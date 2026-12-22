@@ -106,6 +106,7 @@
     485,
     486,
     488,
+    489,
     493,
     494,
     495,
@@ -128,6 +129,7 @@
     1051,
     1063,
     1064,
+    1065,
     1091,
     1259,
     1260,
@@ -148,7 +150,11 @@
     "dcal": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABL0lEQVR42u2aSw7DIAxEc2vfKYfLFVKpyzYfMBOMyRuJRSWjNk+1JwYvC0IIIYTQ/LJJlhzKPskyOZRt21IvNRybAcoPHD2YrCnUC0y2gtsVjMe5vPEtzhIOxiodoTTeGp0lFIzdFemTFCyNb3mwMDB2VOQurHL3xKcFUwrg7HNlfFowd66giE8L5rLIAubYbl+dSpIWAzAvBUMqUXz1dn35XlTZxE7zglcLpronS9MSeME4DqJSNZGvAaM8RlAcvA8FRnnwpLwiCQHj/cE993UHY86/eMi+7mAcRfG7b13XoqX6PsAAZnAw1Bgu3Lii5VKfMZBnxkAeGxwqdKRhB4dU/ctfQay06iFHzZ6AqASTQhaQSpYGTEaXAQxgktaYkS040pWmsWCEEEIIIZRAH+rXZx18DR/YAAAAAElFTkSuQmCC",
     "lenswb": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABU0lEQVR42u2ZWw6DIBBF3TV7cnFugaY/RpF5YAWEnpPMh1Fq5zpcXssCAAAAAAAAADAM4RCIcIh4iNz9vxAl5mLbtijdm1mcU2V8RfBGppLmrJISUTLiTFM9apUoXcdTPfOJ4jDb6GgbDFP3mL4n6gjj8AzJbC1hg2HqwWP6jgjVqyV52X69rusemT9l/c7lI0jCpO2d3vZY5VjJZAVJw/KdXHVVEuaxyglWpVgCZO5rYv8sjDUA1BYmpIkLBqw9U1OYywBQVRipWiS/UcQJRkKlib5CmFOykrlK4khVYwhjdY2mXUn7qiW+obaRnrUS72m+qr9oSd5tM5Qwo1VMl1Gpp8cUXs8/Klld5hXC9JjH3BSm2wSv9czXPVw3XRK8ZK3kmuC1WkR2W12PsO3Qej9mvI2qhjt47PlOtyHOKQHnSpxEcnb9ArEAAAAAAAAA4G/5AKl9PFcBakH2AAAAAElFTkSuQmCC",
     "shutter": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABwElEQVR42u2ZWY7EIAxEc+u6Uw6XKzDSqNXK0N4g4JCeKomPXiHPCzZsG0VRFEVRFEVRFEVR/1uoBoG8RqnGsoAQGCPmeMM4juN3KICwqgXLBKviDKQeq3gRNAsGFt27YHjzGPOlQQkBGbxgXJgPaVCshZxfD1zwB5hGb0UqFC2nSJ9fXPAHmH3f1XmFuXAHlHoHen/XWngjHBHMeTiGmQcmAGXrhDMEjAQo1VucLdkNqU6LisbR4FSA5ntL5MEdt4bxfq/XenCQ6i0tlqsAoMNrYIShCGmmx7hbZA1Fs6KQk1pzjfUbOH3U/DCy3FjKNYpL94RTFGZK5y1Wm5LrChaC8flMMHnlv7FNe0lO+04ZHEr3gtGs3ugxxfDCrwCjeYSVY4qTs+Cc9SwfSpAe3tuVrObPCsUBVXNa1fvHgtE6xqqDhIeE1z3fCcYLp57KtwR2JBfKMmBa2wKtKg14SwjKCmDcPkXooqVuO7pNtx5h3g+mEw622HnOI8GE4ERP9ZzG8XFgQme+kfNYp8FrSbzLgMm6JcAFsGtdtE24V8I25hD9K28iYfzXIzTz7nrGPThFURRFURRFURRFUVS2fgBIodM6danHXAAAAABJRU5ErkJggg==",
-    "focus": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABWUlEQVR42u2a0Q7DIAhF99f8Uz+uv9Ale1iybiqoKCznJD5tifRGuBX6eAAAAAAAAACAP6JY/7CnOcBLsST5nn1BnudZXF7CDO7pfroyCiMrTtdHkLtTySLMcRyv5SWOFALaUXy7hPESxxLQslqnTaUf4iwVRmurYlyjcVyeKdUKSGOtYrDg0gNY45BKSrkLIy0HuQdZc5qG67TieBfnmzhup6ZWfL/covCAzf/NEKawb0kcX2FaNn7/XWH7Pakkv4QvpdSsU2MRpmWvGtvvLb5SEd+l1uwQZsQdS6dmejrtSCUZEaYW73JhlMW0p+haX/AEYTIIEySVwgoTovhGFabarhi4jKZ2pZ3ChH+P2SFMijffbcKEuiu17jYTu/xpbteaTvzMuVCqfky01maIDl74ZviOnm+q8cmSKUGmgdvSuRKTSJvtRhzqL/kygs9AAAAAAAAAAKCDJ8pUtmgNnfFaAAAAAElFTkSuQmCC"
+    "focus": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABWUlEQVR42u2a0Q7DIAhF99f8Uz+uv9Ale1iybiqoKCznJD5tifRGuBX6eAAAAAAAAACAP6JY/7CnOcBLsST5nn1BnudZXF7CDO7pfroyCiMrTtdHkLtTySLMcRyv5SWOFALaUXy7hPESxxLQslqnTaUf4iwVRmurYlyjcVyeKdUKSGOtYrDg0gNY45BKSrkLIy0HuQdZc5qG67TieBfnmzhup6ZWfL/covCAzf/NEKawb0kcX2FaNn7/XWH7Pakkv4QvpdSsU2MRpmWvGtvvLb5SEd+l1uwQZsQdS6dmejrtSCUZEaYW73JhlMW0p+haX/AEYTIIEySVwgoTovhGFabarhi4jKZ2pZ3ChH+P2SFMijffbcKEuiu17jYTu/xpbteaTvzMuVCqfky01maIDl74ZviOnm+q8cmSKUGmgdvSuRKTSJvtRhzqL/kygs9AAAAAAAAAAKCDJ8pUtmgNnfFaAAAAAElFTkSuQmCC",
+    "opengate": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABbElEQVR42u1bWxLDIAjk1twph/MK6V8/MlFZFQ26O+OPQ7GzRZBHRQiCIAiC2AC66eom5d50aTcpKaWtVi85uiMpD3L6ifE27UXnDCNmtAO0/KIu53kQMzLa1Sxm+HmzLUY692vnyKBzXYnJhb4R+7e3fldiruv6r2D7YS1GI1uMOvoA7/0QUWlFzkdiVhODZK4W2ZaM2Co7jRgFMleLrCWEt+idSkz2Sf9w0ogskiKg32Hay/fOlSRKYdMiaygVtOidR0wuG3579yCywPsD0buMmNI+qsP6/kD0xiKm4CxNxLx8PjQxTdHJYF3hr1KtzKiAQxWD3zuSGDVYlYS7SiVigKtkrf6FjkpNzrdiKXJ6uC6VRfnAq0W7I1ICsKl2RBL5WWJWlx2QLsN0YlYXqtBxD5Y2WfM9oEW7RfuEDTe2aNnU5xgIB4c+EpWOHzXjcKJwnLXuAzgAXXGQwpH5piz2qD9ZEARBEASxHD/LbysjdnpsuwAAAABJRU5ErkJggg==",
+    "rawbit": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABmElEQVR42u2aURKDMAhEc2vu5OG8QvvbqSYsGCLi7kw+OqZon5AQSmsURVEURVE1JcWHG8qn+BA3lG3bSg4vHKkM5Q+OH0y1EJoNxrvAaTF+ZX1wPU8EGNdate/7Yfz+yN415bP7edKBOfuB3msE8wYwo3A5uz66VhLM2foy8pjyYIDweC+YqmvM7Dzm6jknTR5T4dAYA6bAuYges9JjKoywXclaBZs1H7UzqtaFeoylCjZrPmpHgF0sDgyYT1jnt8F8xI4omXYYGEuiJcb5w4QQsCNIGSOqUIWm5sibs3gYYscC9BYwyJuzepgXTBf0HaGkno1GYHpv3BpKq8Egi+BMMIf8Awxh0TwwMxgx7l4zdsP0YLr5yQQwmj1JAQYoNIkCzgIGsfcIMGioNfS+gL3lYGSUkqP5hdETDvdVPGV55qsdMi0pvljyGzAk12e+F7dh8/fRtUoLYYJZBcbRhBNZRtDspel2WF140uyl7nbIJoJ5wh9u5YvhbDVrbE7Uq/VsZ/XlEK9rgLbmBq9qmacoiqIoisqsL2eOq3JHfJBnAAAAAElFTkSuQmCC",
+    "burst": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABQ0lEQVR42u2bUQ7DIAxDuXXu1MP1CtvfpFXdIF1csGdL/CDaqE+QBEJbsyzLsiwlBWmDQ3mQtoBD2baNqqHhBCOUAxw8GJYlNAvM6g4XCqZn6C/BsEchCBiFKIQDQx6F8GBIo9BtYNicbSkYpShUBkYtCpWAeUHZ952qoX1MMEI5woGDYVlCs8As72xngln5JNFgVgRzdm6a7ZcDc5YrRLJfE8yHGZTpH6k0tAvj5MCMzqzeOC4wox88CvDLOIORANP54N7zmXFLgbkC7NRnfHhvZMdNB9PZvEV26o++J2nvDURVwU0WzK95leRSqkg2FZ1vyfbk1gTvpnBdVxUwGMEtAeraB/0mEnVRSOLYAWFb4aAKYlvhaDOoDamAYSqfxAxnxlBww4MhLdHiwJAX9fG3v5uvxHezTf9EYVmWZVmWtbCerlH2WgD5AwQAAAAASUVORK5CYII=",
+    "desqueeze": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEYAAAA8CAYAAADbl8wjAAABcElEQVR42u2bURKEIAiGuzV36nBdoZ19aKdtxKAAUX9meMoUP0FNaVkgEAgEAhlF6KQZbaJWBuwnpSRQ9pZ2/QxY1zUdmK9NF7uoFZS94MLeBnHtlWxzH7haw5xSUMj86eE1UR5N10Zr6g0mgR3ykcriMZ520CTqPiK9KqmhbNs2tGrh0AxQLnD0YEYNISswo024pmBG+vAFmFZgJHsD7pnmHat6Q8CQYG/AHQOQ8h2LekPAELesFyZr7pnoHaN6Q8BQadljlvfq0l9ow6veODCaznKdrJV9Uq9w8xYKpubGb8Co6u0WzE2YDAlGFR4KMP2GksAor87mnnwfdMAqPHIu1y9CSTUfGdXbxeTboizAAAzAAMwYYBSf/BnKhh87SA6JMpTF0SbOfBOBwfUJLtxwRasHg0t9pIE8ypFB4pAjMM9lN4MdyMG7NQhZm5WRQp6vHM7UmeE1ONP/S8C5M/4+Ydw509dzRrsgEAgEcicfBZ6m7pBl4j0AAAAASUVORK5CYII="
   },
   "items": [
     {
@@ -332,6 +338,58 @@
       "movie": true,
       "iconKey": "focus",
       "iconId": "0x02001e7b"
+    },
+    {
+      "slot": 1602,
+      "mid": 1602,
+      "zh": "3:2 Open Gate",
+      "en": "3:2 Full-Frame Open Gate",
+      "short": "OG32",
+      "group": "魔改独家功能",
+      "custom": true,
+      "still": true,
+      "movie": true,
+      "iconKey": "opengate",
+      "iconId": "0x02001e7c"
+    },
+    {
+      "slot": 1603,
+      "mid": 1603,
+      "zh": "RAW 色深模式",
+      "en": "RAW Bit-Depth (14/12b)",
+      "short": "14/12",
+      "group": "魔改独家功能",
+      "custom": true,
+      "still": true,
+      "movie": true,
+      "iconKey": "rawbit",
+      "iconId": "0x02001e7d"
+    },
+    {
+      "slot": 1604,
+      "mid": 1604,
+      "zh": "电子连拍加速",
+      "en": "Electronic Hi+ Burst Boost",
+      "short": "Hi++",
+      "group": "魔改独家功能",
+      "custom": true,
+      "still": true,
+      "movie": true,
+      "iconKey": "burst",
+      "iconId": "0x02001e7e"
+    },
+    {
+      "slot": 1605,
+      "mid": 1605,
+      "zh": "反挤压显示",
+      "en": "Anamorphic De-Squeeze",
+      "short": "ANAM",
+      "group": "魔改独家功能",
+      "custom": true,
+      "still": true,
+      "movie": true,
+      "iconKey": "desqueeze",
+      "iconId": "0x02001e7f"
     },
     {
       "slot": 8,
@@ -1308,6 +1366,28 @@
       "en": "Follow Still Fn Menu",
       "short": "SYNC",
       "group": "文件与自定义",
+      "custom": false,
+      "still": false,
+      "movie": true
+    },
+    {
+      "slot": 489,
+      "mid": 501,
+      "zh": "选择 LUT",
+      "en": "Select LUT (17³ 3D-LUT)",
+      "short": "SLUT",
+      "group": "曝光与颜色",
+      "custom": false,
+      "still": false,
+      "movie": true
+    },
+    {
+      "slot": 1065,
+      "mid": 1084,
+      "zh": "显示 LUT",
+      "en": "Display LUT (On/Off)",
+      "short": "DLUT",
+      "group": "显示与监看",
       "custom": false,
       "still": false,
       "movie": true

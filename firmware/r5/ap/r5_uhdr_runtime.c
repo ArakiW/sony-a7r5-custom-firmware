@@ -6,6 +6,7 @@
 #include "r5_uhdr_engine.h"
 #include "r5_pro_tools.h"
 #include "r5_stack_runtime.h"
+#include "r5_video_burst.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -297,6 +298,7 @@ int r5_uhdr_menu_commit(unsigned raw) {
   r5_pro_force_rf_crop_off();
   r5_stack_force_fstack_off();
   r5_stack_force_pxshift_off();
+  r5_vidbst_force_burst_off();
  }
  return 0;
 }
@@ -785,7 +787,7 @@ static void *r5_uhdr_thread_main(void *arg) {
       LOAD(&g_mode), hwm_dir[s], hwm_file[s], LOAD(&g_badge_cnt),
       r5_stack_fstack_mode(), r5_stack_pxshift_mode()
      };
-     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_417", 0, 0, bv, 6)) {
+     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_418", 0, 0, bv, 6)) {
       boot_logged_mask |= dbit;
      }
     } else if (dbit) {

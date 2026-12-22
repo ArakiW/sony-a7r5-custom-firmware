@@ -2,6 +2,9 @@
 #include <stdint.h>
 #include "wfm2_protocol.h"
 #include "r5_dcal_proto.h"
+#include "r5_vidbst_proto.h"
+
+extern void r5_vidb_cp_set(uint32_t flags, uint32_t raw_bit, uint32_t burst, uint32_t og);
 
 #define OPD_RUN_STATE_VA            0x0192b6b4u /* 2 == OPD active running state */
 #define OPD_SCALE_B2C_VA            0x01f13a1eu /* uint16_t readout-mode scale_b2c (nominal 113) */
@@ -72,6 +75,8 @@ struct wfm2_cp_state {
     uint16_t spot_wb[3];                 /* Active CP wb_blk Q12 gains (r,g,b; 0x1000=1.0) */
     uint8_t  spot_ire;                   /* Center 2x2 calibrated IRE (0..100) */
     uint8_t  spot_flags;                 /* bit0=smap_valid, bit1=4cmap_valid, bit2=wb_valid */
+    uint8_t  og_active;                  /* 4.18: 0=Stock 16:9, 1=Open Gate 3:2 (for WFM2 aspect) */
+    uint8_t  vidb_pad[3];
     struct wfm2_wire_frame slots[2] __attribute__((aligned(4)));
     struct dcal_cp_lcd_state dcal __attribute__((aligned(4)));
     uint32_t dsi_pkt[0x258u / 4u] __attribute__((aligned(8)));
@@ -671,6 +676,15 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
     }
     typedef uint32_t (*fn_msg_size_t)(const void *);
     uint32_t n = ((fn_msg_size_t)(uintptr_t)0x00baad0du)(p);
+    if (p[0] == VIDB_IPC_TAG && n == VIDB_SET_CFG_LEN && lwb_get32(p + 4u) == VIDB_MAGIC) {
+        if (p[1] == VIDB_IPC_VER && p[2] == VIDB_OP_SET_CFG && lwb_get32(p + 12u) == lwb_fnv(p, n, 1u)) {
+            if ((p[3] & VIDB_F_OPENGATE) != 0u && p[18] < VIDB_OG_COUNT) {
+                __atomic_store_n(&g_wfm2_cp_state.og_active, p[18], __ATOMIC_RELEASE);
+            }
+            r5_vidb_cp_set(p[3], p[16], p[17], p[18]);
+        }
+        return 1u;
+    }
     if (p[0] == DCAL_IPC_TAG && n == DCAL_SET_LCD_LEN && lwb_get32(p + 4u) == DCAL_FILE_MAGIC) {
         if (p[1] == DCAL_IPC_VER && p[2] == DCAL_OP_SET_LCD && lwb_get32(p + 12u) == lwb_fnv(p, n, 1u)) {
             struct dcal_cp_lcd_state *d = &g_wfm2_cp_state.dcal;
@@ -874,9 +888,11 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
     uint32_t do_crop = 0u;
 
     if (exec_mode == CP_EXEC_MODE_MOVIE_EE || exec_mode == CP_EXEC_MODE_MOVIE_REC) {
-        /* Movie / S&Q EE & REC: strictly block GFW+0xcc & ASP1, output 16:9. */
+        /* Movie / S&Q EE & REC: strictly block GFW+0xcc & ASP1; output 3:2 when Open Gate active, else 16:9. */
         s->last_aspect = 0u;
-        aspect_id = (uint8_t)WFM2_ASPECT_16_9;
+        aspect_id = (__atomic_load_n(&s->og_active, __ATOMIC_ACQUIRE) != 0u)
+            ? (uint8_t)WFM2_ASPECT_3_2
+            : (uint8_t)WFM2_ASPECT_16_9;
         do_crop = 1u;
     } else if (exec_mode == CP_EXEC_MODE_STILL_EE) {
         uint32_t gfw_aspect = *(const volatile uint32_t *)(uintptr_t)CP_GFW_ASPECT_VA;

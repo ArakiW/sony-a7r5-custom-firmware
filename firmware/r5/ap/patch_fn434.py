@@ -1,7 +1,7 @@
-"""Expose all 12 custom MIDs in native Fn Menu Settings candidate groups.
+"""Expose all 16 custom MIDs + native LUT Movie Fn items in Fn Menu Settings candidate groups.
 
-Only group item counts and originally zero item slots (plus hidden R5 slot 0x0b1)
-change. No executable bytes or relocation entries are introduced.
+Only group item counts, originally zero item slots, hidden R5 slot 0x0b1, and native
+0x1f5/0x43c col16 flags change. No executable bytes or relocation entries are introduced.
 """
 from pathlib import Path
 import argparse
@@ -17,6 +17,8 @@ COLOR_APPEND_MIDS = (
     0x635, # 自定义滤镜
     0x63B, # 机内 Ultra HDR
     0x63E, # 多重曝光(实时叠图)
+    0x642, # 3:2 Open Gate
+    0x645, # 反挤压显示
     0x443, # 波形图显示
     0x641, # 屏幕校色
     0x638, # 副厂矫正
@@ -36,12 +38,24 @@ FN0_APSC_VA = 0x3E67B34
 FN0_RF_VA = 0x3E67B74
 RF_MID = 0x63C
 
-# Fn gid=5 (Shooting -> Drive Mode): append 0x63f (智能景深合成) & 0x640 (多帧高像素合成) right after 0x13c
+# Fn gid=5 (Shooting -> Drive Mode): append 0x63f (智能景深合成), 0x640 (多帧高像素合成),
+# 0x643 (RAW色深模式) & 0x644 (电子连拍加速) right after 0x13c
 FN5_GROUP_VA = 0x3E68FD8
 FN5_COUNT_VA = FN5_GROUP_VA + 8
 FN5_INSERT_VA = 0x3E691A4
-FSTACK_MID = 0x63F
-PXSHIFT_MID = 0x640
+DRIVE_APPEND_MIDS = (
+    0x63F, # 智能景深合成
+    0x640, # 多帧高像素合成
+    0x643, # RAW 色深模式
+    0x644, # 电子连拍加速
+)
+
+# Native LUT Movie/PB Fn Settings col16 enable flags (0x1f5 SelectLUT & 0x43c DisplayLUT)
+LUT_FN_COL16_FLAGS = (
+    (0x3E6F324, 0x1F5, 49), # gid=21 SelectLUT col16 Movie=1
+    (0x3E7FF74, 0x43C, 49), # DisplayLUT col16 Movie=1
+    (0x3E80034, 0x43C, 50), # DisplayLUT col16 Playback=1
+)
 
 CREATIVE_FLAGS = bytes.fromhex(
     "010100010100010100010100010100010100010100010100000000010100"
@@ -73,10 +87,15 @@ def apply_fn_patch(raw):
     assert struct.unpack_from("<I", raw, FN0_APSC_VA)[0] == 0x0AF
     assert struct.unpack_from("<I", raw, FN0_RF_VA)[0] == 0x0B1
     assert raw[FN0_RF_VA + 4 + 9:FN0_RF_VA + 4 + 12] == b"\x00\x00\x00"
-    # Fn gid=5 (Drive Mode) slots 7 & 8 are zero
+    # Fn gid=5 (Drive Mode) slots 7..10 are zero
     assert struct.unpack_from("<III", raw, FN5_GROUP_VA) == (5, 0x0200603C, 7)
     assert struct.unpack_from("<I", raw, FN5_INSERT_VA - 64)[0] == 0x13C
-    assert raw[FN5_INSERT_VA:FN5_INSERT_VA + 128] == bytes(128)
+    drive_span = 64 * len(DRIVE_APPEND_MIDS)
+    assert raw[FN5_INSERT_VA:FN5_INSERT_VA + drive_span] == bytes(drive_span)
+    # Native LUT Fn Settings col16 flags are originally 0
+    for ea, exp_mid, foff in LUT_FN_COL16_FLAGS:
+        assert struct.unpack_from("<I", raw, ea)[0] == exp_mid
+        assert raw[ea + 4 + foff] == 0
 
     out = bytearray(raw)
     struct.pack_into("<I", out, COUNT_VA, 6 + len(COLOR_APPEND_MIDS))
@@ -86,9 +105,12 @@ def apply_fn_patch(raw):
     struct.pack_into("<I", out, FN22_COUNT_VA, 3)
     out[FN22_INSERT_VA:FN22_INSERT_VA + 64] = struct.pack("<I", SPOT_MID) + flags
     out[FN0_RF_VA:FN0_RF_VA + 64] = struct.pack("<I", RF_MID) + flags
-    struct.pack_into("<I", out, FN5_COUNT_VA, 9)
-    out[FN5_INSERT_VA:FN5_INSERT_VA + 64] = struct.pack("<I", FSTACK_MID) + flags
-    out[FN5_INSERT_VA + 64:FN5_INSERT_VA + 128] = struct.pack("<I", PXSHIFT_MID) + flags
+    struct.pack_into("<I", out, FN5_COUNT_VA, 7 + len(DRIVE_APPEND_MIDS))
+    for idx, mid in enumerate(DRIVE_APPEND_MIDS):
+        at = FN5_INSERT_VA + idx * 64
+        out[at:at + 64] = struct.pack("<I", mid) + flags
+    for ea, _, foff in LUT_FN_COL16_FLAGS:
+        out[ea + 4 + foff] = 1
     assert out[CREATIVE_VA:CREATIVE_VA + 64] == raw[CREATIVE_VA:CREATIVE_VA + 64]
     spans = [
         dict(va=hex(COUNT_VA), file_offset=COUNT_VA,
@@ -104,15 +126,19 @@ def apply_fn_patch(raw):
         dict(va=hex(FN5_COUNT_VA), file_offset=FN5_COUNT_VA,
              before=raw[FN5_COUNT_VA:FN5_COUNT_VA + 4].hex(), after=out[FN5_COUNT_VA:FN5_COUNT_VA + 4].hex()),
         dict(va=hex(FN5_INSERT_VA), file_offset=FN5_INSERT_VA,
-             before=raw[FN5_INSERT_VA:FN5_INSERT_VA + 128].hex(), after=out[FN5_INSERT_VA:FN5_INSERT_VA + 128].hex()),
+             before=raw[FN5_INSERT_VA:FN5_INSERT_VA + drive_span].hex(), after=out[FN5_INSERT_VA:FN5_INSERT_VA + drive_span].hex()),
     ]
+    for ea, _, foff in LUT_FN_COL16_FLAGS:
+        at = ea + 4 + foff
+        spans.append(dict(va=hex(at), file_offset=at, before="00", after="01"))
     ledger = dict(source_sha256=hashlib.sha256(raw).hexdigest(),
                   patched_sha256=hashlib.sha256(out).hexdigest(),
                   added_rx_bytes=0, added_bss_bytes=0,
                   changed_bytes=sum(a != b for a, b in zip(raw, out)),
                   native_builder="0x1bdd6f8", native_valid="0x1bd8d9c",
                   group_va=hex(GROUP_VA), original_ids=list(map(hex, old_ids)),
-                  appended_mids=[hex(m) for m in (*COLOR_APPEND_MIDS, SPOT_MID, FSTACK_MID, PXSHIFT_MID)],
+                  appended_mids=[hex(m) for m in (*COLOR_APPEND_MIDS, SPOT_MID, *DRIVE_APPEND_MIDS)],
+                  lut_fn_col16_flags=[hex(ea + 4 + foff) for ea, _, foff in LUT_FN_COL16_FLAGS],
                   fn0_replaced_mid=hex(RF_MID), still_movie_flags_from="0x1f2",
                   play_enabled=False, patches=spans)
     return bytes(out), ledger

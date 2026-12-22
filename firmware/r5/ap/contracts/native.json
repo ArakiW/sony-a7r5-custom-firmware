@@ -154,5 +154,7 @@
   "r5_fn_native_post_mouse_move": 23968176,
   "r5_fn_native_post_mouse_press": 23973056,
   "r5_fn_native_post_mouse_release": 23967408,
-  "r5_fn_native_rec_badge_produce": 37607448
+  "r5_fn_native_rec_badge_produce": 37607448,
+  "r5_dsq_native_sysmode": 42613800,
+  "r5_dsq_native_transmit": 55710556
 }

@@ -1,5 +1,5 @@
-/* Ver. 4.17: Dedicated 70x60 custom Fn tile icons (0x02001E70..0x02001E7B) in Bank 0
- * (image_00_23_IPSX.uxc & image_00_32_IPSX.uxc) for all 12 custom firmware features.
+/* Ver. 4.18: Dedicated 70x60 custom Fn tile icons (0x02001E70..0x02001E7F) in Bank 0
+ * (image_00_23_IPSX.uxc & image_00_32_IPSX.uxc) for all 16 custom firmware features.
  * Preserve selection, text and every other MID. The displaced CMP sets the original
  * NZCV before the branch at 0x1bd63b8. */
 .section .text.r5_filter_menu_icon_query434,"ax",@progbits
@@ -37,6 +37,14 @@ r5_filter_menu_icon_query434:
  b.eq .Licon_focus
  cmp w1, #0x63a
  b.eq .Licon_focus
+ cmp w1, #0x642
+ b.eq .Licon_og
+ cmp w1, #0x643
+ b.eq .Licon_rawbit
+ cmp w1, #0x644
+ b.eq .Licon_burst
+ cmp w1, #0x645
+ b.eq .Licon_dsq
  cmp w1, #0xca4
  b r5_native_menu_icon_continue434
 
@@ -75,6 +83,18 @@ r5_filter_menu_icon_query434:
  b .Lret_bank0
 .Licon_focus:
  movz w0, #0x1e7b
+ b .Lret_bank0
+.Licon_og:
+ movz w0, #0x1e7c
+ b .Lret_bank0
+.Licon_rawbit:
+ movz w0, #0x1e7d
+ b .Lret_bank0
+.Licon_burst:
+ movz w0, #0x1e7e
+ b .Lret_bank0
+.Licon_dsq:
+ movz w0, #0x1e7f
 .Lret_bank0:
  movk w0, #0x0200, lsl #16
  ret

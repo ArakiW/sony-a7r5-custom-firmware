@@ -35,14 +35,15 @@ def assemble(source,address,output,bindings=''):
     if rw or memory: raise ValueError('AVCAM helper has writable state')
     return code,symbols,commands
 
-def assemble_heif(output):
-    objects,commands=compile_objects([HERE/'source'/n for n in ('avcam_heif.c','crop_core.c','avcam_heif.S')],output)
+def assemble_heif(output, og_rw_base):
+    objects,commands=compile_objects([HERE/'source'/n for n in ('avcam_heif.c','crop_core.c','avcam_heif.S','avcam_og.S')],output)
     ext=dict(aspect_native_prepare=0x206378,aspect_native_headers=0x1f52d4,
         aspect_native_header_size=0x1f30c8,aspect_native_makernote_full_size=0x1f377c,
         aspect_native_raw_headers=0x1f5388,aspect_native_raw_develop=0x1f2d7c,
-        aspect_native_encode_body=0x200738,aspect_native_request_body=0x1f9978)
+        aspect_native_encode_body=0x200738,aspect_native_request_body=0x1f9978,
+        avcam_og_rw_base=og_rw_base)
     code,rw,memory,symbols,relocations,layout=link(objects,0xc5b380,0x1100000,b'',ext)
-    if rw or memory or 0xc5b380+len(code)>0xc5c000:raise ValueError('AVCAM helper exceeds reserved tail')
+    if rw or memory or 0xc5b380+len(code)>0xc5d000:raise ValueError('AVCAM helper exceeds reserved tail')
     return code,symbols,commands
 
 def patch_avcam(raw,output):
@@ -51,8 +52,13 @@ def patch_avcam(raw,output):
         raise ValueError('AVCAM 原厂身份不匹配')
     if output.exists():raise ValueError('输出目录已存在')
     output.mkdir(parents=True);(output/'INCOMPLETE.json').write_text('{"state":"PATCHING"}\n')
+    ram_bytes=0xc5b378-0xba7fc0
+    backup_start=0xc5d000
+    backup_end=backup_start+ram_bytes
+    og_rw_base=(backup_end+127)&~127
+    tail_end=(og_rw_base+1024+127)&~127
     thm,symbols,commands=assemble(HERE/'source/avcam_thm.S',0x20684c,output)
-    heif,heif_symbols,more=assemble_heif(output);commands+=more;symbols.update(heif_symbols)
+    heif,heif_symbols,more=assemble_heif(output,og_rw_base);commands+=more;symbols.update(heif_symbols)
     if len(thm)!=104:
         raise ValueError(f'AVCAM THM 窗口容量不匹配：THM={len(thm)}')
     image=bytearray(raw);patches=[]
@@ -74,13 +80,21 @@ def patch_avcam(raw,output):
     edit(0x2047d0,branch(0x2047d0,symbols['aspect_avcam_raw_develop'],True))
     edit(0x200734,branch(0x200734,symbols['aspect_avcam_heif_entry']))
     edit(0x1f9970,branch(0x1f9970,symbols['aspect_avcam_heif_request'])+bytes.fromhex('1f2003d5'))
-    # 原RAM/BSS范围保持。程序自身的RAM快照搬到新增代码之后，防止恢复覆盖代码。
+    # Ver. 4.18 Dynamic 3:2 Open Gate (3840x2560) hooks — stock 16:9 4K & 8K untouched!
+    # A3-clip: repurpose unused 8192x4320 row 1 (0x38adec) -> 3840x2560 code 23 (stock 8K row 2 @ 0x38adfc untouched)
+    assert image[0x38adec:0x38adec+12]==bytes.fromhex('00200000e010000003000000')
+    edit(0x38adec,bytes.fromhex('000f0000000a000017000000'))
+    assert image[0x21b510:0x21b514]==bytes.fromhex('1f0308eb')
+    edit(0x21b510,branch(0x21b510,symbols['avcam_og_unit_hook'],True))
+    assert image[0x22323c:0x223240]==bytes.fromhex('71164079')
+    edit(0x22323c,branch(0x22323c,symbols['avcam_og_desc_hook'],True))
+    assert image[0x223484:0x223488]==bytes.fromhex('2e0100f9')
+    edit(0x223484,branch(0x223484,symbols['avcam_og_prof_hevc'],True))
+    assert image[0x2234e0:0x2234e4]==bytes.fromhex('4e0100f9')
+    edit(0x2234e0,branch(0x2234e0,symbols['avcam_og_prof_avc'],True))
+    # 原RAM/BSS范围保持。程序自身的RAM快照搬到新增代码之后，OG RW 紧随快照之后。
     code_end=0xc5b380+len(heif)
-    backup_start=(code_end+127)&~127
-    ram_bytes=0xc5b378-0xba7fc0
-    backup_end=backup_start+ram_bytes
-    tail_end=(backup_end+127)&~127
-    if tail_end+4>0x1000000:raise ValueError('AVCAM 布局超出原厂16MiB可执行保留区')
+    if code_end>backup_start or tail_end+4>0x1000000:raise ValueError('AVCAM 布局超出原厂16MiB可执行保留区')
     for at,register in ((0x2db28,9),(0x2db58,20),(0x2dc30,0),(0x2dc50,0),(0x2e22c,1)):
         delta=((backup_start&~4095)-(at&~4095))//4096
         immediate=delta&0x1fffff
@@ -106,7 +120,7 @@ def patch_avcam(raw,output):
             ram_end=0xc5b378,ram_bytes=ram_bytes,backup_start=backup_start,backup_end=backup_end,
             tail_end=tail_end,executable_reserved_bytes=0x1000000,header_ram_size_unchanged=True),
         sources={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in
-            (HERE/'source'/n for n in ('avcam_thm.S','avcam_heif.c','avcam_heif.S','crop_core.c'))})
+            (HERE/'source'/n for n in ('avcam_thm.S','avcam_heif.c','avcam_heif.S','avcam_og.S','crop_core.c'))})
     (output/'patch.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n');(output/'INCOMPLETE.json').unlink()
     return report
 

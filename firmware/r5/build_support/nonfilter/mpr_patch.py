@@ -19,6 +19,11 @@ HOOK = 0x26717c
 RAW_HOOK = 0x26c7ec
 JPEG_METADATA_HOOK = 0x274320
 PREFIX = 0x200
+OG_MAGIC = 0x3233474f
+OG_COMB_STOCK_VA = 0x2d1658
+OG_COMB_BYTES = 336
+OG_COMB_HEIGHT_OFFS = (0x06, 0x36, 0x7e, 0xae, 0xde)  # rows 0, 2, 5, 7, 9 (2160 -> 2560)
+OG_HDR_OFF = 0x1f0  # 16 B immutable discovery header at rx + 0x1f0 (after 8*56=448=0x1c0 phdrs)
 
 
 def branch(at, target, link=False):
@@ -51,11 +56,20 @@ def patch_mpr(raw, output):
     align = lambda value: (value + 65535) & -65536
     rx = align(max(s['p_vaddr'] + s['p_memsz'] for s in loads))
     rxfile = align(len(raw))
+    rw = rx + 65536
+    rwfile = rxfile + 65536
+    # Derive 336B Open Gate g_videoParamComb dynamically from stock libmpr.so (zero stock bytes in repo!)
+    stock_comb_off = offset(OG_COMB_STOCK_VA)
+    og_comb = bytearray(raw[stock_comb_off:stock_comb_off + OG_COMB_BYTES])
+    for rel in OG_COMB_HEIGHT_OFFS:
+        if struct.unpack_from('<H', og_comb, rel)[0] != 2160:
+            raise ValueError(f'MPR g_videoParamComb preimage mismatch at +{rel:#x}')
+        struct.pack_into('<H', og_comb, rel, 2560)
     output.mkdir(parents=True)
     (output / 'INCOMPLETE.json').write_text('{"state":"PATCHING_MPR"}\n')
     module = output / 'module'
     module.mkdir()
-    sources = [HERE / 'source/mpr_heif.S', HERE / 'source/mpr_raw_metadata.c', HERE / 'source/mpr_jpeg_metadata.c']
+    sources = [HERE / 'source/mpr_heif.S', HERE / 'source/mpr_raw_metadata.c', HERE / 'source/mpr_jpeg_metadata.c', HERE / 'source/mpr_og.S']
     objects = []
     commands = []
     compiler = shutil.which('clang')
@@ -76,6 +90,8 @@ def patch_mpr(raw, output):
     spec = importlib.util.spec_from_file_location('aspect_mpr_strict_link', LINKER)
     linker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(linker)
+    og_comb_va = rx + 0x200
+    prefix_bytes = bytearray(PREFIX) + bytes(og_comb)
     externals = dict(aspect_mpr_native_aux_body=0x267180,
                      aspect_mpr_native_thumb=0x267194,
                      aspect_mpr_native_scn=0x2671d0,
@@ -84,9 +100,11 @@ def patch_mpr(raw, output):
                      aspect_mpr_native_tag=0x26f050,
                      aspect_mpr_native_jpeg_size=0x274b44,
                      aspect_mpr_native_jpeg_vtable=0x2fe800,
-                     aspect_mpr_native_cammeta=0x273bbc)
+                     aspect_mpr_native_cammeta=0x273bbc,
+                     mpr_og_rw_va=rw,
+                     mpr_og_comb_va=og_comb_va)
     code, data, memory, symbols, relocations, layout = linker.link(
-        objects, rx, rx + 65536, bytes(PREFIX), externals)
+        objects, rx, rx + 65536, bytes(prefix_bytes), externals)
     if data or memory or len(code) > 65536:
         raise ValueError('MPR helper 必须仅含独立只读可执行段')
     image = bytearray(raw)
@@ -104,6 +122,20 @@ def patch_mpr(raw, output):
     edit(offset(JPEG_METADATA_HOOK),
          branch(JPEG_METADATA_HOOK, symbols['aspect_mpr_jpeg_metadata'], link=True),
          bytes.fromhex('27feff97'))
+    # Ver. 4.18 Dynamic 3:2 Open Gate hooks (6 g_videoParamComb loads + 2 MP4 header heights + 2 CalcCodecLevel heights)
+    for va, sym, exp_hex in (
+        (0x0ced30, 'mpr_og_comb_x0',       '002845f9'),
+        (0x0d2e38, 'mpr_og_comb_x24',      '182b45f9'),
+        (0x0d3118, 'mpr_og_comb_x24',      '182b45f9'),
+        (0x0d70ec, 'mpr_og_comb_x0',       '002845f9'),
+        (0x0d7728, 'mpr_og_comb_x1',       '212845f9'),
+        (0x0dc420, 'mpr_og_comb_x25',      '392b45f9'),
+        (0x222a34, 'mpr_og_mp4_height',    '060e8152'),
+        (0x222a80, 'mpr_og_mp4_height',    '060e8152'),
+        (0x2225e4, 'mpr_og_codec_level_h', '20504079'),
+        (0x222748, 'mpr_og_codec_level_h', '20504079'),
+    ):
+        edit(offset(va), branch(va, symbols[sym], link=True), bytes.fromhex(exp_hex))
     names = {'PT_LOAD': 1, 'PT_DYNAMIC': 2, 'PT_GNU_EH_FRAME': 0x6474e550,
              'PT_GNU_STACK': 0x6474e551, 'PT_GNU_RELRO': 0x6474e552, 'PT_PHDR': 6}
 
@@ -113,17 +145,20 @@ def patch_mpr(raw, output):
                                                      'p_filesz', 'p_memsz', 'p_align')])
 
     original_headers = b''.join(ph(s.header) for s in elf.iter_segments())
-    phdr_bytes = (elf['e_phnum'] + 2) * 56
-    # PT_PHDR 在所有 LOAD 前，并指向新增 RX 内实际映射的完整表。
+    phdr_bytes = (elf['e_phnum'] + 3) * 56
+    # PT_PHDR 在所有 LOAD 前，并指向新增 RX 内实际映射的完整表（含 RX LOAD[6] + 64K zero RW LOAD[7]）。
     headers = struct.pack('<II6Q', 6, 4, rxfile, rx, rx, phdr_bytes, phdr_bytes, 8)
-    headers += original_headers + struct.pack('<II6Q', 1, 5, rxfile, rx, rx, len(code), len(code), 65536)
-    if len(headers) > PREFIX:
+    headers += original_headers
+    headers += struct.pack('<II6Q', 1, 5, rxfile, rx, rx, len(code), len(code), 65536)
+    headers += struct.pack('<II6Q', 1, 6, rwfile, rw, rw, 0, 65536, 65536)
+    if len(headers) > OG_HDR_OFF:
         raise ValueError('MPR 程序头超出独立段保留前缀')
     code = bytearray(code)
     code[:len(headers)] = headers
+    struct.pack_into('<4I', code, OG_HDR_OFF, OG_MAGIC, rw, OG_COMB_STOCK_VA, og_comb_va)
     (module / 'rx.bin').write_bytes(code)
     edit(32, struct.pack('<Q', rxfile), struct.pack('<Q', elf['e_phoff']))
-    edit(56, struct.pack('<H', elf['e_phnum'] + 2), struct.pack('<H', elf['e_phnum']))
+    edit(56, struct.pack('<H', elf['e_phnum'] + 3), struct.pack('<H', elf['e_phnum']))
     image.extend(bytes(rxfile - len(image)))
     image.extend(code)
     reverse = bytearray(image[:len(raw)])
@@ -134,7 +169,7 @@ def patch_mpr(raw, output):
         raise AssertionError('MPR 反向字节核对失败')
     final_elf = ELFFile(io.BytesIO(image))
     final_headers = list(final_elf.iter_segments())
-    if (b''.join(ph(s.header) for s in final_headers[1:-1]) != original_headers
+    if (b''.join(ph(s.header) for s in final_headers[1:-2]) != original_headers
             or final_elf.get_section_by_name('.rela.dyn').data() != elf.get_section_by_name('.rela.dyn').data()
             or final_elf.get_section_by_name('.rela.plt').data() != elf.get_section_by_name('.rela.plt').data()):
         raise AssertionError('MPR 原程序头或动态重定位改变')

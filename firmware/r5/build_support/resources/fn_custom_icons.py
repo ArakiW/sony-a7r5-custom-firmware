@@ -1,6 +1,6 @@
-"""Ver. 4.17: 12 dedicated 70x60 (stride 80) RGBA4444 Fn tile icons for all custom R5 features.
+"""Ver. 4.18: 16 dedicated 70x60 (stride 80) RGBA4444 Fn tile icons for all custom R5 features.
 
-Runtime IDs 0x02001E70..0x02001E7B occupy 12 verified contiguous free slots in Bank 0
+Runtime IDs 0x02001E70..0x02001E7F occupy 16 verified contiguous free slots in Bank 0
 (image_00_23_IPSX.uxc & image_00_32_IPSX.uxc), matching Sony native Fn icon dimensions
 (70x60, stride 80, flags 0xC0000000) and monochrome white + outline + soft shadow style
 so every icon stays crisp on both dark charcoal unselected tiles and orange focused tiles.
@@ -22,8 +22,12 @@ FN_CUSTOM_ICON_SPECS = (
     (0x02001E77, 'wfm',     '波形图显示'),
     (0x02001E78, 'dcal',    '屏幕校色 (CAL)'),
     (0x02001E79, 'lenswb',  '副厂矫正 (WB)'),
-    (0x02001E7A, 'shutter', '自定义快门音'),
-    (0x02001E7B, 'focus',   '自定义对焦音 (AF)'),
+    (0x02001E7A, 'shutter',   '自定义快门音'),
+    (0x02001E7B, 'focus',     '自定义对焦音 (AF)'),
+    (0x02001E7C, 'opengate',  '3:2 Open Gate (OG32)'),
+    (0x02001E7D, 'rawbit',    'RAW 色深模式 (14/12b)'),
+    (0x02001E7E, 'burst',     '电子连拍加速 (Hi++)'),
+    (0x02001E7F, 'desqueeze', '反挤压显示 (ANAM)'),
 )
 
 FN_CUSTOM_ICON_IDS = tuple(spec[0] for spec in FN_CUSTOM_ICON_SPECS)
@@ -31,36 +35,55 @@ FN_CUSTOM_ICON_IDS = tuple(spec[0] for spec in FN_CUSTOM_ICON_SPECS)
 # Crisp 5x7 uppercase pixel font (scaled cleanly at 2x or 1x with bold thickening)
 FONT_5X7 = {
     '0': ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    '1': ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
     '2': ("01110", "10001", "00001", "00110", "01000", "10000", "11111"),
+    '3': ("11110", "00001", "00001", "01110", "00001", "00001", "11110"),
     '4': ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    ':': ("00000", "00100", "00100", "00000", "00100", "00100", "00000"),
+    '+': ("00000", "00100", "00100", "11111", "00100", "00100", "00000"),
     'A': ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
     'B': ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
     'C': ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
     'D': ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
     'E': ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
     'F': ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    'G': ("01110", "10001", "10000", "10111", "10001", "10001", "01110"),
     'H': ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
     'I': ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
     'L': ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
     'M': ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    'N': ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    'O': ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    'Q': ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
     'R': ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
     'S': ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
     'T': ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
     'U': ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
     'W': ("10001", "10001", "10001", "10101", "10101", "11011", "10001"),
+    'i': ("00100", "00000", "01100", "00100", "00100", "00100", "01110"),
     'x': ("00000", "00000", "10001", "01010", "00100", "01010", "10001"),
 }
 
-# Crisp narrow 4x7 font for compact 4-char labels like "UHDR" and "240M"
+# Crisp narrow 4x7 font for compact 4-5 char labels like "UHDR", "240M", "14/12", "ANAM"
 FONT_4X7 = {
     '0': ("0110", "1001", "1001", "1001", "1001", "1001", "0110"),
+    '1': ("0100", "1100", "0100", "0100", "0100", "0100", "1110"),
     '2': ("0110", "1001", "0001", "0010", "0100", "1000", "1111"),
+    '3': ("1110", "0001", "0001", "0110", "0001", "0001", "1110"),
     '4': ("0010", "0110", "1010", "1010", "1111", "0010", "0010"),
+    '/': ("0001", "0001", "0010", "0010", "0100", "1000", "1000"),
+    '+': ("0000", "0100", "0100", "1110", "0100", "0100", "0000"),
+    'A': ("0110", "1001", "1001", "1111", "1001", "1001", "1001"),
     'D': ("1110", "1001", "1001", "1001", "1001", "1001", "1110"),
+    'G': ("0110", "1001", "1000", "1011", "1001", "1001", "0110"),
     'H': ("1001", "1001", "1001", "1111", "1001", "1001", "1001"),
+    'I': ("1110", "0100", "0100", "0100", "0100", "0100", "1110"),
     'M': ("1001", "1111", "1111", "1001", "1001", "1001", "1001"),
+    'N': ("1001", "1101", "1011", "1001", "1001", "1001", "1001"),
+    'O': ("0110", "1001", "1001", "1001", "1001", "1001", "0110"),
     'R': ("1110", "1001", "1001", "1110", "1010", "1001", "1001"),
     'U': ("1001", "1001", "1001", "1001", "1001", "1001", "0110"),
+    'i': ("0100", "0000", "0100", "0100", "0100", "0100", "0100"),
 }
 
 
@@ -319,6 +342,50 @@ def draw_icon(key):
         # 2 crisp sound wave arcs on right
         c.circle(44, 30, 10.5, thickness=2.1, v=2, start_deg=-48.0, end_deg=48.0)
         c.circle(44, 30, 16.5, thickness=2.1, v=1, start_deg=-52.0, end_deg=52.0)
+
+    elif key == 'opengate':
+        # Full-sensor 3:2 Open Gate frame with outward vertical expansion ticks + bold "OG32"
+        c.box(8, 9, 54, 42, t=2, v=2, round_corners=True)
+        # Subtle inner 16:9 crop lines (silver) showing full-gate vertical expansion
+        for gx in range(13, 57, 6):
+            c.rect(gx, 16, 3, 1, v=1)
+            c.rect(gx, 43, 3, 1, v=1)
+        # Up/down expansion arrows centered on top & bottom bars
+        c.rect(34, 11, 2, 4, v=2); c.rect(32, 12, 6, 1, v=2)
+        c.rect(34, 45, 2, 4, v=2); c.rect(32, 47, 6, 1, v=2)
+        tw = c.text_width('OG32', scale=2, gap=3, narrow=True)
+        c.text('OG32', (W - tw) // 2, 23, scale=2, gap=3, v=2, narrow=True)
+
+    elif key == 'rawbit':
+        # Rounded sensor bit-depth card with top "RAW" tag + bold "14/12"
+        c.box(7, 10, 56, 40, t=2, v=1, round_corners=True)
+        tw_r = c.text_width('RAW', scale=1, gap=2)
+        c.text('RAW', (W - tw_r) // 2, 14, scale=1, gap=2, v=2)
+        c.text('RAW', (W - tw_r) // 2 + 1, 14, scale=1, gap=2, v=2)
+        c.rect(12, 23, 46, 1, v=1)
+        tw = c.text_width('14/12', scale=2, gap=2, narrow=True)
+        c.text('14/12', (W - tw) // 2, 28, scale=2, gap=2, v=2, narrow=True)
+
+    elif key == 'burst':
+        # Cascading high-speed electronic burst frames + bold "Hi++"
+        c.box(16, 8, 46, 28, t=2, v=1, round_corners=True)
+        c.clear_rect(11, 13, 48, 30)
+        c.box(12, 14, 46, 28, t=2, v=1, round_corners=True)
+        c.clear_rect(7, 19, 48, 32)
+        c.box(8, 20, 46, 30, t=2, v=2, round_corners=True)
+        tw = c.text_width('Hi++', scale=2, gap=2, narrow=True)
+        c.text('Hi++', 8 + (46 - tw) // 2, 28, scale=2, gap=2, v=2, narrow=True)
+
+    elif key == 'desqueeze':
+        # Wide 2.39:1 cinemascope anamorphic frame with outward horizontal stretch arrows + "ANAM"
+        c.box(6, 15, 58, 30, t=2, v=2, round_corners=True)
+        # Left & right stretch arrows above/below bars
+        c.line(13, 11, 22, 11, r=0.9, v=1); c.line(13, 11, 16, 8, r=0.8, v=1)
+        c.line(56, 11, 47, 11, r=0.9, v=1); c.line(56, 11, 53, 8, r=0.8, v=1)
+        c.line(13, 49, 22, 49, r=0.9, v=1); c.line(13, 49, 16, 52, r=0.8, v=1)
+        c.line(56, 49, 47, 49, r=0.9, v=1); c.line(56, 49, 53, 52, r=0.8, v=1)
+        tw = c.text_width('ANAM', scale=2, gap=3, narrow=True)
+        c.text('ANAM', (W - tw) // 2, 23, scale=2, gap=3, v=2, narrow=True)
 
     else:
         raise ValueError(f'Unknown custom Fn icon key: {key}')

@@ -1,5 +1,5 @@
-/* Host ASan/UBSan unit tests for Ver. 4.17 3-page (36-slot) FN3CFG.BIN v3 codec,
- * Sony Still/Movie whitelist validation, v2 migration, & gesture state machine. */
+/* Host ASan/UBSan unit tests for Ver. 4.18 3-page (36-slot) FN3CFG.BIN v3 codec,
+ * Sony Still/Movie whitelist validation (incl. 0x1e9/0x429 & 0x642..0x645), v2 migration, & swipe. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +14,8 @@ int main(void) {
     assert(R5_FN_PAGE_BADGE_RES_BASE == 0x02ff4860u);
     assert(still_p[0][0] == 0x4fbu && still_p[0][11] == 0x1e6u);
     assert(movie_p[0][0] == 0x1f0u && movie_p[0][11] == 0x159u);
-    assert(still_p[1][0] == 0x635u && still_p[1][7] == 0x430u && still_p[1][8] == 0x641u && still_p[1][11] == 0x639u);
+    assert(still_p[1][0] == 0x635u && still_p[1][6] == 0x643u && still_p[1][7] == 0x644u && still_p[1][9] == 0x430u && still_p[1][11] == 0x638u);
+    assert(movie_p[1][0] == 0x635u && movie_p[1][1] == 0x642u && movie_p[1][2] == 0x645u && movie_p[1][3] == 0x429u && movie_p[1][4] == 0x1e9u);
     assert(still_p[2][0] == 0x021u && still_p[2][1] == 0x0aeu && still_p[2][11] == 0x18cu);
     assert(movie_p[2][0] == 0x022u && movie_p[2][1] == 0x0aeu && movie_p[2][11] == 0x427u);
     for (int p = 0; p < 3; p++) {
@@ -23,9 +24,15 @@ int main(void) {
             assert(r5_fn_slot_allowed(movie_p[p][i], 1));
         }
     }
-    /* Cross-mode & invalid slot rejection */
+    /* Cross-mode, Ver. 4.18 custom (0x642..0x645), native Movie LUT (0x1e9/0x429) & invalid rejection */
     assert(r5_fn_slot_allowed(0x021u, 0) && !r5_fn_slot_allowed(0x021u, 1)); /* Aspect Ratio Still-only */
     assert(!r5_fn_slot_allowed(0x022u, 0) && r5_fn_slot_allowed(0x022u, 1)); /* File Format Movie-only */
+    assert(!r5_fn_slot_allowed(0x1e9u, 0) && r5_fn_slot_allowed(0x1e9u, 1)); /* SelectLUT Movie-only */
+    assert(!r5_fn_slot_allowed(0x429u, 0) && r5_fn_slot_allowed(0x429u, 1)); /* DisplayLUT Movie-only */
+    for (uint32_t m = 0x635u; m <= 0x645u; m++) {
+        assert(r5_fn_slot_allowed(m, 0) && r5_fn_slot_allowed(m, 1));
+    }
+    assert(!r5_fn_slot_allowed(0x646u, 0) && !r5_fn_slot_allowed(0x646u, 1));
     assert(!r5_fn_slot_allowed(0x000u, 0) && !r5_fn_slot_allowed(0x000u, 1));
     assert(!r5_fn_slot_allowed(0x123u, 0) && !r5_fn_slot_allowed(0x999u, 1));
     assert(r5_fn_slot_allowed(0x430u, 0) && r5_fn_slot_allowed(0x430u, 1));

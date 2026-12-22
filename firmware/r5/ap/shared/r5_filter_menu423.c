@@ -10,6 +10,7 @@
 #include "r5_stack_runtime.h"
 #include "r5_dcal.h"
 #include "r5_fn_pages.h"
+#include "r5_video_burst.h"
 _Static_assert(R5SOUND_ROW_FIRST + R5SOUND_ROW_COUNT <= R5SOUND_VOLUME_ROW_FIRST, "sound/volume row overlap");
 _Static_assert(R5SOUND_VOLUME_ROW_FIRST + R5SOUND_VOLUME_ROW_COUNT <= R5_FILTER_ROW_FIRST, "volume/filter row overlap");
 _Static_assert(R5_FILTER_ROW_FIRST + R5_FILTER_ROW_COUNT <= R5_LENSWB_ROW_FIRST, "filter/lenswb row overlap");
@@ -22,6 +23,10 @@ _Static_assert(R5_SPOT_ROW_FIRST + R5_SPOT_ROW_COUNT <= R5_MEXP_ROW_FIRST, "spot
 _Static_assert(R5_MEXP_ROW_FIRST + R5_MEXP_ROW_COUNT <= R5_FSTACK_ROW_FIRST, "mexp/fstack row overlap");
 _Static_assert(R5_FSTACK_ROW_FIRST + R5_FSTACK_ROW_COUNT <= R5_PXSHIFT_ROW_FIRST, "fstack/pxshift row overlap");
 _Static_assert(R5_PXSHIFT_ROW_FIRST + R5_PXSHIFT_ROW_COUNT <= R5_DCAL_ROW_FIRST, "pxshift/dcal row overlap");
+_Static_assert(R5_DCAL_ROW_FIRST + R5_DCAL_ROW_COUNT <= R5_OG_ROW_FIRST, "dcal/og row overlap");
+_Static_assert(R5_OG_ROW_FIRST + R5_OG_ROW_COUNT <= R5_RAWBIT_ROW_FIRST, "og/rawbit row overlap");
+_Static_assert(R5_RAWBIT_ROW_FIRST + R5_RAWBIT_ROW_COUNT <= R5_BURST_ROW_FIRST, "rawbit/burst row overlap");
+_Static_assert(R5_BURST_ROW_FIRST + R5_BURST_ROW_COUNT <= R5_DSQ_ROW_FIRST, "burst/dsq row overlap");
 extern unsigned r5_filter_selected(void);
 extern int r5_filter_request(unsigned);
 extern uint32_t r5_filter_available_mask(void);
@@ -98,32 +103,35 @@ static void initialize(void){
 }
 void r5_filter_menu_register(void *m,const void *begin,const void *end){
  initialize();r5_native_menu_insert(m,begin,end);r5_native_menu_insert(m,&menu_pair,&menu_pair+1);
- r5sound_menu_register_extra(m);r5_lenswb_menu_register_extra(m);r5_uhdr_menu_register_extra(m);r5_pro_menu_register_extra(m);r5_stack_menu_register_extra(m);r5_dcal_menu_register_extra(m);
+ r5sound_menu_register_extra(m);r5_lenswb_menu_register_extra(m);r5_uhdr_menu_register_extra(m);r5_pro_menu_register_extra(m);r5_stack_menu_register_extra(m);r5_dcal_menu_register_extra(m);r5_vidbst_menu_register_extra(m);
 }
 void r5_filter_rows_register(void *m,const void *begin,const void *end){
  initialize();r5_native_row_insert(m,begin,end);r5_native_row_insert(m,row_pairs,row_pairs+R5_FILTER_ROW_COUNT);
- r5sound_rows_register_extra(m);r5_lenswb_rows_register_extra(m);r5_uhdr_rows_register_extra(m);r5_pro_rows_register_extra(m);r5_stack_rows_register_extra(m);r5_dcal_rows_register_extra(m);
+ r5sound_rows_register_extra(m);r5_lenswb_rows_register_extra(m);r5_uhdr_rows_register_extra(m);r5_pro_rows_register_extra(m);r5_stack_rows_register_extra(m);r5_dcal_rows_register_extra(m);r5_vidbst_rows_register_extra(m);
 }
 unsigned r5_filter_menu_normalize(void *self,unsigned id){
  if(id==R5SOUND_MENU_ID||id==R5SOUND_VOLUME_MENU_ID||id==R5FOCUS_MENU_ID||id==R5FOCUS_VOLUME_MENU_ID){r5sound_menu_catalog_changed();return id;}
- if(id==R5_LENSWB_MENU_ID||id==R5_UHDR_MENU_ID||id==R5_RF_MENU_ID||id==R5_SPOT_MENU_ID||id==R5_MEXP_MENU_ID||id==R5_FSTACK_MENU_ID||id==R5_PXSHIFT_MENU_ID||id==R5_DCAL_MENU_ID)return id;
+ if(id==R5_LENSWB_MENU_ID||id==R5_UHDR_MENU_ID||id==R5_RF_MENU_ID||id==R5_SPOT_MENU_ID||id==R5_MEXP_MENU_ID||id==R5_FSTACK_MENU_ID||id==R5_PXSHIFT_MENU_ID||id==R5_DCAL_MENU_ID||id==R5_OG_MENU_ID||id==R5_RAWBIT_MENU_ID||id==R5_BURST_MENU_ID||id==R5_DSQ_MENU_ID)return id;
  return id==R5_FILTER_MENU_ID?id:r5_native_menu_normalize(self,id);
 }
 unsigned r5_filter_row_normalize(void *self,unsigned id){
- return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT||id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT||id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT||id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT||id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT||id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT||id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?id:r5_native_row_normalize(self,id);
+ return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT||id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT||id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT||id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT||id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT||id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT||id-R5_OG_ROW_FIRST<R5_OG_ROW_COUNT||id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT||id-R5_DSQ_ROW_FIRST<R5_DSQ_ROW_COUNT||id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?id:r5_native_row_normalize(self,id);
 }
 static unsigned row_available(unsigned id){
  unsigned n=id-R5_FILTER_ROW_FIRST;
  return n==0 || (n<R5_FILTER_ROW_COUNT && ((r5_filter_available_mask()>>(n-1))&1u));
 }
+static unsigned is_vidbst_row(unsigned id){
+ return id-R5_OG_ROW_FIRST<R5_OG_ROW_COUNT||id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT||id-R5_DSQ_ROW_FIRST<R5_DSQ_ROW_COUNT;
+}
 unsigned r5_filter_row_available(void *self,unsigned id){
- return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available(self,id);
+ return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):is_vidbst_row(id)?r5_vidbst_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available(self,id);
 }
 unsigned r5_filter_row_available_direct(void *self,unsigned id){
- return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available_direct(self,id);
+ return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):is_vidbst_row(id)?r5_vidbst_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available_direct(self,id);
 }
 unsigned r5_filter_row_parent(void *self,unsigned id){
- return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT?R5SOUND_MENU_ID:id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT?R5SOUND_VOLUME_MENU_ID:id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT?R5FOCUS_MENU_ID:id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT?R5FOCUS_VOLUME_MENU_ID:id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?R5_LENSWB_MENU_ID:id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?R5_UHDR_MENU_ID:id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT?R5_RF_MENU_ID:id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT?R5_SPOT_MENU_ID:id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT?R5_MEXP_MENU_ID:id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT?R5_FSTACK_MENU_ID:id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT?R5_PXSHIFT_MENU_ID:id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?R5_DCAL_MENU_ID:id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?R5_FILTER_MENU_ID:r5_native_row_parent(self,id);
+ return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT?R5SOUND_MENU_ID:id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT?R5SOUND_VOLUME_MENU_ID:id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT?R5FOCUS_MENU_ID:id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT?R5FOCUS_VOLUME_MENU_ID:id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?R5_LENSWB_MENU_ID:id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?R5_UHDR_MENU_ID:id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT?R5_RF_MENU_ID:id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT?R5_SPOT_MENU_ID:id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT?R5_MEXP_MENU_ID:id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT?R5_FSTACK_MENU_ID:id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT?R5_PXSHIFT_MENU_ID:id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?R5_DCAL_MENU_ID:is_vidbst_row(id)?r5_vidbst_row_parent(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?R5_FILTER_MENU_ID:r5_native_row_parent(self,id);
 }
 unsigned r5_filter_menu_selected(void){return r5_filter_selected();}
 void r5_filter_menu_select(unsigned n){
@@ -138,6 +146,7 @@ const char *r5_filter_menu_text(unsigned id){
  const char *pro=r5_pro_menu_text(id);if(pro)return pro;
  const char *stk=r5_stack_menu_text(id);if(stk)return stk;
  const char *dcal=r5_dcal_menu_text(id);if(dcal)return dcal;
+ const char *vb=r5_vidbst_menu_text(id);if(vb)return vb;
  const char *fn=r5_fn_menu_text(id);if(fn)return fn;
  const char *sound=r5sound_menu_text(id);if(sound)return sound;
  const char *page=r5_filter_page_text425(id);if(page)return page;

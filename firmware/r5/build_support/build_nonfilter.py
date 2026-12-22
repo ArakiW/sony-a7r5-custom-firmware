@@ -39,12 +39,12 @@ def main():
     del raw
     av = module('owner_submit465_avcam', HERE / 'nonfilter/avcam_patch.py')
     av_report = av.patch_avcam(avcam, out / 'avcam')
-    assert av_report['sha256'] == '98eabb3965487e75aadc12518a0821290e4a05994755fa6eea0a13d9ce2d4594'
+    assert av_report['sha256'] == '105c3d6abb8da9cabd1420ef053b893ec1d48794b8d7ceef5e1a593b3e1eb2b9'
     fs = reader(config['stock_nflasha15'].read_bytes())
     mpr = fs.read_inode(fs.walk('/lib/libmpr.so'))
     mp = module('owner_submit465_mpr', HERE / 'nonfilter/mpr_patch.py')
     mp_report = mp.patch_mpr(mpr, out / 'mpr')
-    assert mp_report['sha256'] == '0448a14ce06383128c6afc89fdf64be9523fc08190e506cb4d63839116da7709'
+    assert mp_report['sha256'] == '9097b29afc2ad6a6964c4bd0fcd08adcd90196462771e7c3604259bde3e657d3'
     inputs = out / 'resource-inputs'
     inputs.mkdir()
     manifest = json.loads((HERE / 'resources/inputs.json').read_text())
@@ -60,7 +60,7 @@ def main():
     (out / 'resources.log').write_text(compiled.stdout + compiled.stderr)
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
     resource_sha = sha(out / 'resources/manifest.json')
-    assert resource_sha == 'b25c238cb33133b64f39ef207ea9878dc47537d064a787ec57220731c519b2cf'
+    assert resource_sha == 'f13295ab9787aba248f38fbd4150924c4c04239d7ecfebb01fc74f047e9bd74f'
     report = dict(passed=True, version='4.76', camera_io=False,
         AVCAM=av_report['sha256'], MPR=mp_report['sha256'],
         resource_manifest_sha256=resource_sha,

@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 /* ============================================================================
- * Ver. 4.17 3-Page (36-Slot) Swipe Fn Menu + Cold-Boot SD Import (FN3CFG.BIN v3):
+ * Ver. 4.18 3-Page (36-Slot) Swipe Fn Menu + Cold-Boot SD Import (FN3CFG.BIN v3):
  *  - Page 1 (idx 0, slots  1..12): Stock Sony NVRAM by default (flags bit0 = 0),
  *      OR web-configurator 3-page override (flags bit0 = 1, zero NVRAM mutation)
  *  - Page 2 (idx 1, slots 13..24): Pre-populated with all 12 custom features
