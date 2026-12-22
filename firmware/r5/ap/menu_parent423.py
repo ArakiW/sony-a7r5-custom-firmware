@@ -15,7 +15,6 @@ IMGQ_GROUP = 0x504f9b8
 DRIVE_GROUP = 0x5050818
 ZEBRA_GROUP = 0x5053908
 DCAL_GROUP = 0x505f148
-DISP_OPT_GROUP = 0x505f708
 MENU_ID = 0x635
 UHDR_MENU_ID = 0x63b
 LENSWB_MENU_ID = 0x638
@@ -25,10 +24,8 @@ MEXP_MENU_ID = 0x63e
 FSTACK_MENU_ID = 0x63f
 PXSHIFT_MENU_ID = 0x640
 DCAL_MENU_ID = 0x641
-OG_MENU_ID = 0x642
 RAWBIT_MENU_ID = 0x643
 BURST_MENU_ID = 0x644
-DSQ_MENU_ID = 0x645
 DESCRIPTOR = 'r5_filter_menu_descriptor'
 UHDR_DESCRIPTOR = 'r5_uhdr_menu_descriptor'
 LENSWB_DESCRIPTOR = 'r5_lenswb_menu_descriptor'
@@ -38,10 +35,8 @@ MEXP_DESCRIPTOR = 'r5_mexp_menu_descriptor'
 FSTACK_DESCRIPTOR = 'r5_fstack_menu_descriptor'
 PXSHIFT_DESCRIPTOR = 'r5_pxshift_menu_descriptor'
 DCAL_DESCRIPTOR = 'r5_dcal_menu_descriptor'
-OG_DESCRIPTOR = 'r5_og_menu_descriptor'
 RAWBIT_DESCRIPTOR = 'r5_rawbit_menu_descriptor'
 BURST_DESCRIPTOR = 'r5_burst_menu_descriptor'
-DSQ_DESCRIPTOR = 'r5_dsq_menu_descriptor'
 
 
 def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65536):
@@ -57,10 +52,8 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     fstack_descriptor = module_audit['symbols'][FSTACK_DESCRIPTOR]
     pxshift_descriptor = module_audit['symbols'][PXSHIFT_DESCRIPTOR]
     dcal_descriptor = module_audit['symbols'][DCAL_DESCRIPTOR]
-    og_descriptor = module_audit['symbols'][OG_DESCRIPTOR]
     rawbit_descriptor = module_audit['symbols'][RAWBIT_DESCRIPTOR]
     burst_descriptor = module_audit['symbols'][BURST_DESCRIPTOR]
-    dsq_descriptor = module_audit['symbols'][DSQ_DESCRIPTOR]
     sound_descriptor = module_audit['symbols']['r5sound_menu_descriptor']
     volume_descriptor = module_audit['symbols']['r5sound_volume_descriptor']
     focus_descriptor = module_audit['symbols']['r5focus_menu_descriptor']
@@ -181,19 +174,6 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     patch(dcal_file+16+13*24, struct.pack('<3Q', DCAL_MENU_ID, dcal_descriptor, 0))
     dcal_target = DCAL_GROUP + 16 + 13*24 + 8
     assert dcal_target == 0x505f298
-    # 4c. Settings -> Display Option (gid=0x3a, 0x505f708): append 0x642 (3:2 Open Gate) & 0x645 (反挤压显示) at slots 13 & 14
-    #     (waveform/patch.py only swaps slot[12] at 0x505f838; slots 13..14 are clean zero slots!)
-    disp_file = file_at(DISP_OPT_GROUP)
-    assert struct.unpack_from('<I', image, disp_file+8)[0] == 13
-    assert struct.unpack_from('<Q', image, disp_file+16+12*24)[0] == 0x444
-    assert bytes(image[disp_file+16+13*24:disp_file+16+15*24]) == bytes(48)
-    patch(disp_file+8, struct.pack('<I', 15))
-    patch(disp_file+16+13*24, struct.pack('<6Q',
-        OG_MENU_ID, og_descriptor, 0,
-        DSQ_MENU_ID, dsq_descriptor, 0))
-    og_target = DISP_OPT_GROUP + 16 + 13*24 + 8
-    dsq_target = DISP_OPT_GROUP + 16 + 14*24 + 8
-    assert og_target == 0x505f858 and dsq_target == 0x505f870
     image, sound_changes, sound_relas = patch_sound_group(image, sound_descriptor, volume_descriptor, focus_descriptor, focus_volume_descriptor)
     changes.extend(sound_changes)
     new_target = GROUP+16+2*24+8
@@ -201,7 +181,7 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     mexp_target = GROUP+16+4*24+8
     lenswb_target = lens_comp+0x70+3*16+8
     assert new_target == 0x5053670 and uhdr_target == 0x5053688 and mexp_target == 0x50536a0 and lenswb_target == 0x0585ae30
-    # Sixteen dyn records now consume 384 bytes (0x63c reused existing slot[24] RELA).
+    # Fourteen dyn records now consume 336 bytes (0x63c reused existing slot[24] RELA).
     added_relas = [
         (new_target, 1027, descriptor),
         (uhdr_target, 1027, uhdr_descriptor),
@@ -213,12 +193,10 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
         (burst_target, 1027, burst_descriptor),
         (lenswb_target, 1027, lenswb_descriptor),
         (dcal_target, 1027, dcal_descriptor),
-        (og_target, 1027, og_descriptor),
-        (dsq_target, 1027, dsq_descriptor),
     ] + list(sound_relas)
-    assert len(added_relas) == 16
+    assert len(added_relas) == 14
     added_bytes = len(added_relas) * 24
-    assert added_bytes == 384
+    assert added_bytes == 336
     patch(plt_file, old_plt)
     patch(plt['sh_offset'], b''.join(struct.pack('<QQq', *r) for r in added_relas))
     dynamic = elf.get_section_by_name('.dynamic')
@@ -244,13 +222,13 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     else: raise AssertionError('No new RX segment')
     final = ELFFile(io.BytesIO(image))
     new_relas = list(struct.iter_unpack('<QQq', final.get_section_by_name('.rela.dyn').data()))
-    assert len(new_relas)==len(old_relas)+16
+    assert len(new_relas)==len(old_relas)+14
     assert final.get_section_by_name('.rela.plt').data()==old_plt
     assert len({a for a,_,_ in new_relas})==len(new_relas)
     report = dict(passed=True, menu_id=hex(MENU_ID), uhdr_menu_id=hex(UHDR_MENU_ID), lenswb_menu_id=hex(LENSWB_MENU_ID),
         rf_menu_id=hex(RF_MENU_ID), spot_menu_id=hex(SPOT_MENU_ID), mexp_menu_id=hex(MEXP_MENU_ID),
         fstack_menu_id=hex(FSTACK_MENU_ID), pxshift_menu_id=hex(PXSHIFT_MENU_ID), dcal_menu_id=hex(DCAL_MENU_ID),
-        og_menu_id=hex(OG_MENU_ID), rawbit_menu_id=hex(RAWBIT_MENU_ID), burst_menu_id=hex(BURST_MENU_ID), dsq_menu_id=hex(DSQ_MENU_ID), group=hex(GROUP),
+        rawbit_menu_id=hex(RAWBIT_MENU_ID), burst_menu_id=hex(BURST_MENU_ID), group=hex(GROUP),
         descriptor_symbol=DESCRIPTOR, descriptor=hex(descriptor),
         uhdr_descriptor=hex(uhdr_descriptor), uhdr_relative_target=hex(uhdr_target),
         mexp_descriptor=hex(mexp_descriptor), mexp_relative_target=hex(mexp_target),
@@ -260,13 +238,11 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
         pxshift_descriptor=hex(pxshift_descriptor), pxshift_relative_target=hex(pxshift_target),
         lenswb_descriptor=hex(lenswb_descriptor), lenswb_relative_target=hex(lenswb_target),
         dcal_descriptor=hex(dcal_descriptor), dcal_relative_target=hex(dcal_target),
-        og_descriptor=hex(og_descriptor), og_relative_target=hex(og_target),
         rawbit_descriptor=hex(rawbit_descriptor), rawbit_relative_target=hex(rawbit_target),
         burst_descriptor=hex(burst_descriptor), burst_relative_target=hex(burst_target),
-        dsq_descriptor=hex(dsq_descriptor), dsq_relative_target=hex(dsq_target),
         count_before=7,count_after=10,new_index=2,moved_relocations=moved,
         new_relative_target=hex(new_target),new_relative_addend=hex(descriptor),
-        added_relative_entries=16,sound_menu=dict(menu_id='0x636',group='0x505fcc8',count_before=8,count_after=12,
+        added_relative_entries=14,sound_menu=dict(menu_id='0x636',group='0x505fcc8',count_before=8,count_after=12,
             descriptor=hex(sound_descriptor),relative_target=hex(sound_relas[0][0]),original_eight_records_exact=True,
             volume_menu_id='0x637',volume_descriptor=hex(volume_descriptor),volume_relative_target=hex(sound_relas[1][0]),
             focus_menu_id='0x639',focus_descriptor=hex(focus_descriptor),focus_relative_target=hex(sound_relas[2][0]),

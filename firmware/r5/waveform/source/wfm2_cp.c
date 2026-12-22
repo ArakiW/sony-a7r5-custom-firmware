@@ -692,10 +692,8 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
     uint32_t n = ((fn_msg_size_t)(uintptr_t)0x00baad0du)(p);
     if (p[0] == VIDB_IPC_TAG && n == VIDB_SET_CFG_LEN && lwb_get32(p + 4u) == VIDB_MAGIC) {
         if (p[1] == VIDB_IPC_VER && p[2] == VIDB_OP_SET_CFG && lwb_get32(p + 12u) == lwb_fnv(p, n, 1u)) {
-            if ((p[3] & VIDB_F_OPENGATE) != 0u && p[18] < VIDB_OG_COUNT) {
-                __atomic_store_n(&g_wfm2_cp_state.og_active, p[18], __ATOMIC_RELEASE);
-            }
-            r5_vidb_cp_set(p[3], p[16], p[17], (uint32_t)p[18] | ((uint32_t)p[19] << 8));
+            __atomic_store_n(&g_wfm2_cp_state.og_active, 0u, __ATOMIC_RELEASE);
+            r5_vidb_cp_set(p[3], p[16], p[17], 0u);
         }
         return 1u;
     }
@@ -907,12 +905,10 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
     uint32_t do_crop = 0u;
 
     if (exec_mode == CP_EXEC_MODE_MOVIE_EE || exec_mode == CP_EXEC_MODE_MOVIE_REC) {
-        /* Movie / S&Q EE & REC: strictly block GFW+0xcc & ASP1; match 3:2 OG (only when sensor is 3:2!) / 2.35:1 / 16:9. */
+        /* Movie / S&Q EE & REC: strictly block GFW+0xcc & ASP1; auto-detect 3:2 (e.g. upstream RAM Open Gate) vs stock 16:9. */
         s->last_aspect = 0u;
-        uint8_t og_m = __atomic_load_n(&s->og_active, __ATOMIC_ACQUIRE);
-        aspect_id = (og_m == VIDB_OG_ON && src_aspect == (uint8_t)WFM2_ASPECT_3_2)
-            ? (uint8_t)WFM2_ASPECT_3_2
-            : ((og_m == VIDB_OG_W235) ? (uint8_t)WFM2_ASPECT_2_39 : (uint8_t)WFM2_ASPECT_16_9);
+        aspect_id = (src_aspect == (uint8_t)WFM2_ASPECT_3_2)
+            ? (uint8_t)WFM2_ASPECT_3_2 : (uint8_t)WFM2_ASPECT_16_9;
         do_crop = 1u;
     } else if (exec_mode == CP_EXEC_MODE_STILL_EE) {
         uint32_t gfw_aspect = *(const volatile uint32_t *)(uintptr_t)CP_GFW_ASPECT_VA;

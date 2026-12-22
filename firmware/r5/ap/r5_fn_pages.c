@@ -91,7 +91,7 @@ static const uint16_t k_movie_allowed[63] = {
 };
 
 int r5_fn_slot_allowed(uint32_t slot, int is_movie) {
-    if (slot == 0x430u || (slot >= 0x635u && slot <= 0x645u)) return 1;
+    if (slot == 0x430u || (slot >= 0x635u && slot <= 0x644u && slot != 0x642u)) return 1;
     if (slot > 0xffffu) return 0;
     const uint16_t *tbl = is_movie ? k_movie_allowed : k_still_allowed;
     size_t lo = 0u, hi = is_movie ? (sizeof(k_movie_allowed) / sizeof(k_movie_allowed[0]))
@@ -154,12 +154,12 @@ void r5_fn_default_pages(uint32_t still_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
     };
     static const uint32_t k_movie_page2[R5_FN_SLOT_COUNT] = {
         0x635u, /* 自定义滤镜 */
-        0x642u, /* 3:2 Open Gate */
-        0x645u, /* 反挤压显示 (De-Squeeze) */
+        0x636u, /* 自定义快门音 */
+        0x146u, /* 静音模式 */
         0x429u, /* 显示 LUT (Display LUT, MID 0x43c) */
         0x1e9u, /* 选择 LUT (Select LUT, MID 0x1f5) */
         0x1e8u, /* 图片配置文件 (PPLUT1-4) */
-        0x430u, /* 波形图显示 (支持 3:2 比例) */
+        0x430u, /* 波形图显示 */
         0x63du, /* 像素测光/色温表 */
         0x641u, /* 屏幕校色 */
         0x63cu, /* 旁轴亮线模式 */

@@ -46,10 +46,10 @@ test('FN3CFG.BIN v3 honors page1Override=false and rejects corrupt CRC or cross-
   assert.equal(isSlotAllowed(0x430, false), true);
   assert.equal(isSlotAllowed(0x430, true), true);
   assert.equal(isSlotAllowed(0x63b, false), true);
-  assert.equal(isSlotAllowed(0x642, true), true);
+  assert.equal(isSlotAllowed(0x642, true), false);
   assert.equal(isSlotAllowed(0x643, false), true);
   assert.equal(isSlotAllowed(0x644, false), true);
-  assert.equal(isSlotAllowed(0x645, true), true);
+  assert.equal(isSlotAllowed(0x645, true), false);
   assert.equal(isSlotAllowed(0x1e9, false), false);
   assert.equal(isSlotAllowed(0x1e9, true), true);
   assert.equal(isSlotAllowed(0x429, false), false);

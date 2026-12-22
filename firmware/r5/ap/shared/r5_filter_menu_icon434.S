@@ -37,14 +37,10 @@ r5_filter_menu_icon_query434:
  b.eq .Licon_focus
  cmp w1, #0x63a
  b.eq .Licon_focus
- cmp w1, #0x642
- b.eq .Licon_og
  cmp w1, #0x643
  b.eq .Licon_rawbit
  cmp w1, #0x644
  b.eq .Licon_burst
- cmp w1, #0x645
- b.eq .Licon_dsq
  cmp w1, #0xca4
  b r5_native_menu_icon_continue434
 
@@ -84,17 +80,11 @@ r5_filter_menu_icon_query434:
 .Licon_focus:
  movz w0, #0x1e7b
  b .Lret_bank0
-.Licon_og:
- movz w0, #0x1e7c
- b .Lret_bank0
 .Licon_rawbit:
  movz w0, #0x1e7d
  b .Lret_bank0
 .Licon_burst:
  movz w0, #0x1e7e
- b .Lret_bank0
-.Licon_dsq:
- movz w0, #0x1e7f
 .Lret_bank0:
  movk w0, #0x0200, lsl #16
  ret

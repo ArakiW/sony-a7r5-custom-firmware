@@ -70,7 +70,7 @@ CP_DCAL_HOOKS = (
     (0x005303fc, 0x00bef1e8, 'dcal_cp_mtx2_hook', '75f2bdf6'),
     (0x0053040c, 0x00bef1f0, 'dcal_cp_gamma_hook', '75f235f7'),
 )
-# 4.18 Burst / BitDepth + Native 17^3 VFX MLUT + Dynamic Open Gate CP veneer hooks
+# 4.25 Burst / BitDepth + Native 17^3 VFX MLUT CP veneer hooks (100% stock video/VDF/IMX451E)
 # Tuple: (hook_va, veneer_va, symbol_name, link_bool, preimage_hex, from_og_bool)
 CP_V418_VENEER_HOOKS = (
     # Burst & RAW Bit-Depth (RX2)
@@ -82,23 +82,6 @@ CP_V418_VENEER_HOOKS = (
     (0x00b73866, 0x00bef188, 'r5_mlut_frame_bridge', True, 'fef7ecfd', False),
     (0x00b764f2, 0x00bef190, 'r5_mlut_preserve_bridge', True, 'faf7c0fd', False),
     (0x00b764fc, 0x00bef198, 'r5_mlut_preserve_sub_bridge', True, 'fbf79afd', False),
-    # Dynamic 3:2 Open Gate CP (RX2)
-    (0x0095f9c6, 0x00bef1a0, 'r5_og_pobj_init_hook', False, '0cb080bd', True),
-    (0x00266916, 0x00bef1a8, 'r5_og_pic0_hook', False, '45f25060', True),
-    (0x00266b6a, 0x00bef1b0, 'r5_og_pic1_hook', False, '46f20820', True),
-    (0x0095f462, 0x00bef1b8, 'r5_og_regmat_hook', False, '42f2b440', True),
-    (0x008a15ec, 0x00bef1c0, 'r5_og_geom_hook', False, '8461d0bd', True),
-    (0x004b5940, 0x00bef208, 'r5_og_outsz_hook', False, 'd0f88800', True),
-    (0x001f0e82, 0x00bef210, 'r5_og_lcdfill_hook', False, '50f82200', True),
-    (0x00128560, 0x00bef4ac, 'r5_og_lcd0_hook', False, 'c0f2e802', True),
-    (0x00128e30, 0x00bef4b4, 'r5_og_lcd1_hook', False, 'c0f2e802', True),
-    (0x00129952, 0x00bef4bc, 'r5_og_lcd2_hook', False, 'c0f2e802', True),
-    # Ver. 4.21 Native 2.35:1 (all 3 CalcRC_core BL sites: Rec/LV/Aux) + Unified VDF Ratio + Post-table-init OG hook
-    (0x00b07a84, 0x00befdc0, 'r5_og_calcrc_hook', True, 'fff70cfd', True),
-    (0x001f10a0, 0x00befdc8, 'r5_og_vdf_ratio_hook', False, '4ff0090e', True),
-    (0x00b07b42, 0x00befdd0, 'r5_og_calcrc_hook', True, 'fff7adfc', True),
-    (0x00b07bee, 0x00befdd8, 'r5_og_calcrc_hook', True, 'fff757fc', True),
-    (0x0096053c, 0x00befde0, 'r5_og_table_init_hook', False, '5df8048b', True),
 )
 # 5 stubbed ddl_VfxSetMlut* functions (38B each): in-place ldr.w pc (with 2B nop where addr%4==2)
 CP_MLUT_INPLACE_STUBS = (
@@ -112,7 +95,7 @@ CP_MLUT_INPLACE_STUBS = (
 AP_SOURCES = ('wfm2_ap_hooks.S', 'wfm2_ap.c')
 CP_SOURCES = ('wfm2_cp_hooks.S', 'wfm2_cp.c', 'r5_vfx_mlut_hooks.S', 'r5_vfx_mlut.c')
 CP_OG_SOURCES = ('r5_opengate_cp_hooks.S', 'r5_opengate_cp.c')
-CP_FILES = (*CP_SOURCES, *CP_OG_SOURCES, 'r5_opengate_cp_data.h', 'wfm2_cp_late_loader.S')
+CP_FILES = (*CP_SOURCES, *CP_OG_SOURCES, 'wfm2_cp_late_loader.S')
 
 NATIVE_AP = {
     'ap_plt_memcpy': 0x016d9770,

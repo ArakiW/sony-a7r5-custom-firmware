@@ -17,7 +17,7 @@ from menu_parent423 import patch_menu_parent
 from patch_fn434 import apply_fn_patch
 RX,RW=0x8e90000,0x8ef0000
 CAPACITY=0x60000
-EXTRA_RX,EXTRA_BYTES=0x16d3cd8,22080
+EXTRA_RX,EXTRA_BYTES=0x16d3ca8,22128
 CREATE=(0x1db602c,0x1d0ae64,0x1da5d24,0x1d0bc64,0x1df4e50,0x1d0bb84,0x1d9ba18,0x1d1574c,0x1e179e0,0x1d15664)
 DRAW=(0x1db648c,0x1da61f8,0x1df5600)
 STARTUP_HOOKS=[('startup',0x18012e4,'60a26e39'),('initial',0x34dae68,'60c21091'),('completed',0x34e5140,'60c21091'),('media',0x33c3cd4,'a003168b'),('inbound',0x3554d4c,'20008052'),('power',0x35b2a78,'fd7bbba9')]
@@ -63,7 +63,7 @@ def main():
     raw=baseline.read_bytes();elf=ELFFile(io.BytesIO(raw));assert elf['e_phnum']==6
     native=json.loads((HERE/'contracts/native.json').read_text());native.update(layout_header(raw,elf,objects_dir))
     manifest=json.loads((HERE/'shared_sources.json').read_text())
-    main_sources=[HERE/name for name in ['r5_filter_file.c','r5_filter_store.c','r5_filter_runtime.c','r5_filter_boot.c','r5_runtime_session.c','r5_filter_dispatch.c','r5_lenswb.c','r5_dcal.c','r5_fn_pages.c','r5_pro_tools.c','r5_stack_runtime.c','r5_video_burst.c','r5_dsq_opt_hook.S','job.c']]
+    main_sources=[HERE/name for name in ['r5_filter_file.c','r5_filter_store.c','r5_filter_runtime.c','r5_filter_boot.c','r5_runtime_session.c','r5_filter_dispatch.c','r5_lenswb.c','r5_dcal.c','r5_fn_pages.c','r5_pro_tools.c','r5_stack_runtime.c','r5_video_burst.c','job.c']]
     main_sources += [HERE/'shared'/name for name in manifest['main']if name!='r5_sound_menu437.c']
     main_sources += [HERE/'shared/r5_uhdr_engine.c', HERE/'shared/r5_uhdr_badge.S']
     uhdr_runtime=HERE/'r5_uhdr_runtime.c'
@@ -125,7 +125,6 @@ def main():
     for va in FN_MOVIE_SITES:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol='r5_fn_movie_slots',before=branch(va,0x28b115c,True).hex())
     assert 0x21e4b24 not in patches;patches[0x21e4b24]=dict(va=0x21e4b24,kind='BL',symbol='r5_fn_setting_commit',before=branch(0x21e4b24,0x21e40f0,True).hex())
     assert 0x1da5e90 not in patches;patches[0x1da5e90]=dict(va=0x1da5e90,kind='BL',symbol='r5_fn_page_badge_produce',before=branch(0x1da5e90,0x23dd818,True).hex())
-    assert 0x352318c not in patches;patches[0x352318c]=dict(va=0x352318c,kind='BL',symbol='r5_dsq_opt_hook',before=branch(0x352318c,0x352135c,True).hex())
     for va,symbol,orig in FN_TOUCH_HOOKS:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol=symbol,before=branch(va,orig,True).hex())
     for row in patches.values():
         va=row['va'];after=branch(va,symbols[row['symbol']],row['kind']=='BL')if row['kind']in ['B','BL']else bytes.fromhex(row['after']);edit(off(va),after,bytes.fromhex(row['before']),row.get('reason',row.get('symbol','')))
@@ -140,8 +139,8 @@ def main():
         edit(rel['sh_offset']+i*24+16,struct.pack('<q',symbols[symbol]),struct.pack('<q',addend),symbol)
     audit=dict(rx=RX,rw=RW,rx_bytes=len(code),bss_bytes=memory,symbols=symbols,relocations=relocations,sections=sections)
     image,rows,menu_report=patch_menu_parent(image,rxfile,code,audit,rx_capacity=CAPACITY);changes+=rows
-    plt=elf.get_section_by_name('.rela.plt');assert EXTRA_RX==plt['sh_addr']+384 and EXTRA_BYTES==plt['sh_size']-384
-    edit(plt['sh_offset']+384,extra['data'])
+    plt=elf.get_section_by_name('.rela.plt');assert EXTRA_RX==plt['sh_addr']+336 and EXTRA_BYTES==plt['sh_size']-336
+    edit(plt['sh_offset']+336,extra['data'])
     # Ver. 4.18 Cinema Line Big 6 Home Screen unlock (3 bytes, Arcane Lantern / lynchseattle)
     for b6va in (0x3efef62, 0x3efef63, 0x3efef67):
         edit(off(b6va), b'\x01', b'\x00', f'big6_{b6va:#x}')
@@ -161,27 +160,31 @@ def main():
     edit(off(0x03f0a6b0), bytes.fromhex('0000000000000101000000010101'), bytes(14), 'mlut_ck_059c_display_lut')
     edit(off(0x03eb0f84), bytes.fromhex('0000000000000101000000010000'), bytes(14), 'mlut_ck_01f5_select_lut')
     edit(off(0x04a23d34), b'\x01\x01\x01\x01', b'\x00\x00\x00\x00', 'mlut_pp_table_pplut1_4')
-    # Preserve native secondary identity for registered private menu IDs (0x635..0x645).
+    # Preserve native secondary identity for registered private menu IDs (0x635..0x644 excluding removed 0x642).
     at=align(menu_report['final_rx_bytes'],16);wrapper=RX+at;entry=0x1bd2020
-    delta=(0x5959000//4096)-((wrapper+20)//4096);assert -(1<<20)<=delta<(1<<20)
+    delta=(0x5959000//4096)-((wrapper+28)//4096);assert -(1<<20)<=delta<(1<<20)
     adrp=0x90000000|((delta&3)<<29)|(((delta>>2)&0x7ffff)<<5)
-    secondary=struct.pack('<5I',
-        0x51000029|(0x635<<10),  # sub w9, w1, #0x635
-        0x7100013f|(16<<10),     # cmp w9, #16  (0x635..0x645)
-        0x54000068,              # b.hi +12 (wrapper+20)
-        0x2a0103e0,              # mov w0, w1
-        0xd65f03c0               # ret
-    )+struct.pack('<I',adrp)+branch(wrapper+24,entry+4)
-    # Whitelist all custom Fn slot values (0x430 -> Waveform 0x443, and 0x635..0x645) in Still/Movie Fn BK4
-    # validator (apid 0x07ad..0x07c4) so firmware updates and Fn Menu Settings accept them cleanly.
+    secondary=struct.pack('<7I',
+        0x7100003f|(0x642<<10),  # +0x00: cmp w1, #0x642 (removed -> stock fallback)
+        0x540000c0,              # +0x04: b.eq +24 (wrapper+28)
+        0x51000029|(0x635<<10),  # +0x08: sub w9, w1, #0x635
+        0x7100013f|(15<<10),     # +0x0c: cmp w9, #15 (0x635..0x644)
+        0x54000068,              # +0x10: b.hi +12 (wrapper+28)
+        0x2a0103e0,              # +0x14: mov w0, w1
+        0xd65f03c0               # +0x18: ret
+    )+struct.pack('<I',adrp)+branch(wrapper+32,entry+4)
+    # Whitelist active custom Fn slot values (0x430 -> Waveform 0x443, and 0x635..0x644 excl. 0x642) in Still/Movie Fn BK4
+    # validator (apid 0x07ad..0x07c4) so firmware updates and Fn Menu Settings accept them and reject removed 0x642/0x645.
     fn_val_at=align(at+len(secondary),16);fn_val_va=RX+fn_val_at;fn_val_orig=0x2905360
-    fn_slot_val=struct.pack('<5I',
+    fn_slot_val=struct.pack('<7I',
         0x7100001f|(0x430<<10),  # +0x00: cmp w0, #0x430 (Waveform Fn slot -> MID 0x443)
-        0x540000a0,              # +0x04: b.eq +20 (+0x18)
-        0x51000009|(0x635<<10),  # +0x08: sub w9, w0, #0x635
-        0x7100013f|(16<<10),     # +0x0c: cmp w9, #16 (0x635..0x645)
-        0x54000049,              # +0x10: b.ls +8  (+0x18)
-    )+branch(fn_val_va+20,fn_val_orig,False)+struct.pack('<2I',0x52800020,0xd65f03c0)
+        0x540000e0,              # +0x04: b.eq +28 (+0x20)
+        0x7100001f|(0x642<<10),  # +0x08: cmp w0, #0x642 (removed -> stock validator rejects)
+        0x54000080,              # +0x0c: b.eq +16 (+0x1c)
+        0x51000009|(0x635<<10),  # +0x10: sub w9, w0, #0x635
+        0x7100013f|(15<<10),     # +0x14: cmp w9, #15 (0x635..0x644)
+        0x54000049,              # +0x18: b.ls +8  (+0x20)
+    )+branch(fn_val_va+28,fn_val_orig,False)+struct.pack('<2I',0x52800020,0xd65f03c0)
     # Ver. 4.18 VFX MLUT HAITA validator stubs (cmp w0, #lim; cset w0, lo; ret) for 11 LUT APIDs
     mlut_val_at=align(fn_val_at+len(fn_slot_val),16)
     mlut_stubs=b''.join(struct.pack('<3I', 0x7100001f|(lim<<10), 0x1a9f27e0, 0xd65f03c0) for lim in (2, 3, 19))

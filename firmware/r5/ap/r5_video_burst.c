@@ -1,15 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Ver. 4.18 Video & Burst Control Runtime:
- *  - MID 0x642: 3:2 Full-Frame Open Gate (3840x2560 24/25/30p) dynamic switch
+ * Ver. 4.25 Burst & RAW Bit-Depth Control Runtime:
  *  - MID 0x643: Selectable RAW Bit-Depth (Auto / Force 14-bit / Force 12-bit)
  *  - MID 0x644: Electronic Hi+ Burst Boost (Mechanical/EFCS hard-locked <= 10 fps)
- *  - MID 0x645: Unified Anamorphic De-Squeeze Display (9 states, 16:9 & 3:2 Open Gate)
  *  - Cold-boot mkdirat("/usr/data/lut", "AAA", 0755) for native Sony .cube User1-16 imports
- *  - AP -> CP 0xE7 VIDB 24-byte IPC sync + AP -> MPR 0x470000 Open Gate flag sync
- *
- * Open Gate 3:2 & De-Squeeze op-0x147 preview geometry adapted from:
- *   Copyright (C) 2026 Arcane Lantern <https://github.com/ArcaneLantern> (GPL-3.0-only + NOTICE)
- *   and contributor lynchseattle.
+ *  - AP -> CP 0xE7 VIDB 24-byte IPC sync & atomic eMMC VIDBST.BIN persistence
+ *  - All Open Gate / 2.35:1 / De-Squeeze menus & runtime hooks removed (100% stock video pipeline).
  */
 #include "r5_video_burst.h"
 
@@ -27,7 +22,6 @@ extern void r5_native_menu_insert(void *, const void *, const void *);
 extern void r5_native_row_insert(void *, const void *, const void *);
 extern unsigned r5_native_drive_mode_get(void);
 extern unsigned r5_native_pxshift_mode_get(void);
-extern uint32_t *r5_dsq_native_sysmode(void);
 #endif
 
 #define LOAD(p)      __atomic_load_n((p), __ATOMIC_ACQUIRE)
@@ -36,23 +30,9 @@ extern uint32_t *r5_dsq_native_sysmode(void);
 #define VIDB_STORE_FILE    "VIDBST.BIN"
 #define VIDB_STORE_PENDING "VIDBST.NEW"
 
-/* MPR dynamic Open Gate & Native 2.35:1 discovery header (placed at mpr_base + 0x4601f0 by mpr_patch.py) */
-#define MPR_OG_MAGIC          0x3233474fu /* "OG32" -> 3:2 3840x2560 */
-#define MPR_W235_MAGIC        0x35333257u /* "W235" -> 2.35:1 3840x1632 */
-#define MPR_SYM_VIDEO_COMB_VA 0x002d1658u
-#define MPR_OG_HDR_VA         0x004601f0u
-#define MPR_OG_STUB_VA        0x00460200u
-#define MPR_OG_FLAG_VA        0x00470000u
-
-static uint16_t v_get16(const uint8_t *p) {
-    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
 static uint32_t v_get32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
          | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-static void v_put16(uint8_t *p, uint16_t v) {
-    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
 }
 static void v_put32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
@@ -103,156 +83,37 @@ int r5_vidbst_decode_file(const uint8_t *in, size_t len, struct r5_vidbst_file *
     return 0;
 }
 
-/* ---------------- Pure Host-Testable op-0x147 De-Squeeze Preview Rewrite ----------------
- * Adapted from Arcane Lantern dsq_menu_a7r5.c (PRV-3, dsqmenu_v7_a7r5_v3 / _v3og):
- *   0: Off / 3:2 fill (stock: untouched; Open Gate ON: explicit full-panel 0,0,640,480)
- *   1..4: letterbox (2:1, 2.25:1, 2.4:1, 2.55:1) -> narrow dst HEIGHT centered, round UP even
- *   5..8: vertical anamorphic (1.33V, 1.5V, 1.6V, 1.7V) -> narrow dst WIDTH centered, round DOWN even
- *         (when Open Gate ON, expand base to 0,0,640,480 before narrowing width)
- * Returns 1 if the LCD-16:9 row was rewritten, 0 if packet left stock. */
-static const uint16_t k_dsq_p[VIDB_DSQ_COUNT] = { 0u, 16u, 64u,  80u, 320u, 3u, 2u, 5u, 10u };
-static const uint16_t k_dsq_q[VIDB_DSQ_COUNT] = { 0u, 18u, 81u, 108u, 459u, 4u, 3u, 8u, 17u };
-static const uint8_t  k_dsq_v[VIDB_DSQ_COUNT] = { 0u,  0u,  0u,   0u,   0u, 1u, 1u, 1u,  1u };
-
-int r5_dsq_rewrite_packet(uint8_t *buf, uint32_t sel, uint32_t og) {
-    uint32_t is_og32 = (og == VIDB_OG_ON) ? 1u : 0u;
-    uint32_t is_w235 = (og == VIDB_OG_W235) ? 1u : 0u;
-    if (!buf || sel >= VIDB_DSQ_COUNT) return 0;
-    if (sel == 0u && !is_og32 && !is_w235) return 0;
-    if (v_get16(buf + 2u) != 0x0147u) return 0;
-
-    uint8_t *found = 0;
-    for (uint32_t off = 8u; off < 584u; off += 32u) {
-        uint8_t *row = buf + off;
-        if (row[0] != 1u || row[1] != 1u || row[3] != 1u) continue; /* LCD-only, auto, 16:9 */
-        uint16_t sx = v_get16(row + 4u),  sy = v_get16(row + 6u);
-        uint16_t sw = v_get16(row + 8u),  sh = v_get16(row + 10u);
-        if (sx != 0u || sy != 0u || sw != 640u || sh != 480u) continue;
-        uint16_t dx = v_get16(row + 12u), dy = v_get16(row + 14u);
-        uint16_t dw = v_get16(row + 16u), dh = v_get16(row + 18u);
-        if (dx != 0u || dw != 640u || !((dy == 38u && dh == 404u) || (dy == 60u && dh == 360u)))
-            continue;
-        if (found) return 0; /* >1 match: refuse and leave stock */
-        found = row;
-    }
-    if (!found) return 0;
-
-    uint32_t x0 = v_get16(found + 12u);
-    uint32_t y0 = v_get16(found + 14u);
-    uint32_t w0 = v_get16(found + 16u);
-    uint32_t h0 = v_get16(found + 18u);
-    if (is_og32 && (sel == 0u || k_dsq_v[sel])) {
-        x0 = 0u; y0 = 0u; w0 = 640u; h0 = 480u;
-    } else if (is_w235 && (sel == 0u || k_dsq_v[sel])) {
-        /* 40:17 (3840x1632) vs 16:9 height ratio = (17/40)/(9/16) = 34/45:
-         * 404 -> 306 (y=87) on 3:2 rear LCD; 360 -> 272 (y=104) on 4:3 panel. */
-        uint32_t hw = ((h0 * 34u / 45u) + 1u) & ~1u;
-        y0 = y0 + (h0 - hw) / 2u;
-        h0 = hw;
-    }
-    uint32_t p = k_dsq_p[sel], q = k_dsq_q[sel];
-    if (sel == 0u) {
-        v_put16(found + 12u, (uint16_t)x0);
-        v_put16(found + 14u, (uint16_t)y0);
-        v_put16(found + 16u, (uint16_t)w0);
-        v_put16(found + 18u, (uint16_t)h0);
-    } else if (k_dsq_v[sel]) {
-        uint32_t w = (w0 * p / q) & ~1u;
-        if (w == 0u || w > w0) return 0;
-        v_put16(found + 12u, (uint16_t)(x0 + (w0 - w) / 2u));
-        v_put16(found + 14u, (uint16_t)y0);
-        v_put16(found + 16u, (uint16_t)w);
-        v_put16(found + 18u, (uint16_t)h0);
-    } else {
-        uint32_t h = ((h0 * p / q) + 1u) & ~1u;
-        if (h == 0u || h > h0) return 0;
-        v_put16(found + 14u, (uint16_t)(y0 + (h0 - h) / 2u));
-        v_put16(found + 18u, (uint16_t)h);
-    }
-    found[1] = 0u; /* automatic -> explicit */
-    return 1;
-}
-
 #ifndef R5_VIDBST_HOST_TEST
 
 /* ---------------- Resident AP State ---------------- */
-static uint32_t g_og_enable;
 static uint32_t g_rawbit_mode;
 static uint32_t g_burst_boost;
-static uint32_t g_dsq_mode;
 
 static uint32_t g_cfg_dirty;
 static uint32_t g_sync_dirty;
-static uint32_t g_mpr_dirty;
 static uint32_t g_sync_seq;
 static uint32_t g_boot_done;
-static uint32_t g_mpr_retry_ticks;
-static volatile uint32_t *g_mpr_og_flag_ptr;
 
-static uint32_t g_og_rev, g_og_gui_rev;
 static uint32_t g_rawbit_rev, g_rawbit_gui_rev;
 static uint32_t g_burst_rev, g_burst_gui_rev;
-static uint32_t g_dsq_rev, g_dsq_gui_rev;
 
 /* ---------------- Live State Getters ---------------- */
-uint32_t r5_vidbst_og_enabled(void)    { uint32_t v = LOAD(&g_og_enable); return v < VIDB_OG_COUNT ? v : 0u; }
+uint32_t r5_vidbst_og_enabled(void)    { return 0u; }
 uint32_t r5_vidbst_rawbit_mode(void)   { uint32_t v = LOAD(&g_rawbit_mode); return v < VIDB_RAWBIT_COUNT ? v : 0u; }
 uint32_t r5_vidbst_burst_enabled(void) { return LOAD(&g_burst_boost) ? 1u : 0u; }
-uint32_t r5_vidbst_dsq_mode(void)      { uint32_t v = LOAD(&g_dsq_mode); return v < VIDB_DSQ_COUNT ? v : 0u; }
+uint32_t r5_vidbst_dsq_mode(void)      { return 0u; }
 
-/* ---------------- Native op-0x147 De-Squeeze Entry (from r5_dsq_opt_hook.S) ----------------
- * Ver. 4.24: On A7R V Rear LCD, stock AP op-0x147 sends (0,38,640,404) which causes CP 0x001f11f0
- * to take the explicit branch (0x001f122a) and bypass FIT_FN/RATIO_FN. Rewriting the LCD row here
- * (3:2 OG -> 0,0,640,480; 2.35:1 -> 0,87,640,306; DSQ 1..8 -> exact letterbox/pillarbox, found[1]=0)
- * fixes Rear LCD preview with zero double-squeeze, while EVF keeps using CP FIT_FN + RATIO_FN. */
-void r5_dsq_hook_c(uint8_t *buf) {
-    uint32_t sel = LOAD(&g_dsq_mode);
-    uint32_t og = r5_vidbst_og_enabled();
-    if (sel >= VIDB_DSQ_COUNT || (sel == 0u && og == VIDB_OG_OFF)) return;
-    uint32_t *m = r5_dsq_native_sysmode();
-    if (!m || *m != 3u) return; /* Movie mode only */
-    (void)r5_dsq_rewrite_packet(buf, sel, og);
-}
-
-/* ---------------- AP -> MPR Runtime Open Gate / 2.35:1 Flag Sync ---------------- */
-static int mpr_sync_og(uint32_t og) {
-    volatile uint32_t *flag_ptr = (volatile uint32_t *)LOAD(&g_mpr_og_flag_ptr);
-    if (!flag_ptr) {
-        void *sym = r5_stage411_dlsym(0, "_ZN3mpr16g_videoParamCombE");
-        if (!sym || (uintptr_t)sym <= MPR_SYM_VIDEO_COMB_VA) return -1;
-        uintptr_t base = (uintptr_t)sym - MPR_SYM_VIDEO_COMB_VA;
-        if ((base & 0xfffu) != 0u) return -1;
-        const volatile uint32_t *hdr = (const volatile uint32_t *)(base + MPR_OG_HDR_VA);
-        if (hdr[0] != MPR_OG_MAGIC || hdr[1] != MPR_OG_FLAG_VA ||
-            hdr[2] != MPR_SYM_VIDEO_COMB_VA || hdr[3] != MPR_OG_STUB_VA) {
-            return -1;
-        }
-        flag_ptr = (volatile uint32_t *)(base + MPR_OG_FLAG_VA);
-        STORE(&g_mpr_og_flag_ptr, flag_ptr);
-    }
-    uint32_t magic = (og == VIDB_OG_ON) ? MPR_OG_MAGIC
-                   : ((og == VIDB_OG_W235) ? MPR_W235_MAGIC : 0u);
-    __atomic_store_n(flag_ptr, magic, __ATOMIC_RELEASE);
-    return 0;
-}
-
-/* ---------------- Native Menus (0x642..0x645) ---------------- */
+/* ---------------- Native Menus (0x643 & 0x644) ---------------- */
 struct vidb_pair { uint64_t key; const void *pointer; };
-unsigned char r5_og_menu_descriptor[0xc0]     __attribute__((aligned(8)));
 unsigned char r5_rawbit_menu_descriptor[0xc0] __attribute__((aligned(8)));
 unsigned char r5_burst_menu_descriptor[0xc0]  __attribute__((aligned(8)));
-unsigned char r5_dsq_menu_descriptor[0xc0]    __attribute__((aligned(8)));
 
-static unsigned char g_og_rows[R5_OG_ROW_COUNT][0x80]         __attribute__((aligned(8)));
 static unsigned char g_rawbit_rows[R5_RAWBIT_ROW_COUNT][0x80] __attribute__((aligned(8)));
 static unsigned char g_burst_rows[R5_BURST_ROW_COUNT][0x80]   __attribute__((aligned(8)));
-static unsigned char g_dsq_rows[R5_DSQ_ROW_COUNT][0x80]       __attribute__((aligned(8)));
 
-static struct vidb_pair g_menu_pairs[4];
-static struct vidb_pair g_og_row_pairs[R5_OG_ROW_COUNT];
+static struct vidb_pair g_menu_pairs[2];
 static struct vidb_pair g_rawbit_row_pairs[R5_RAWBIT_ROW_COUNT];
 static struct vidb_pair g_burst_row_pairs[R5_BURST_ROW_COUNT];
-static struct vidb_pair g_dsq_row_pairs[R5_DSQ_ROW_COUNT];
 static unsigned g_menus_init;
 
 static void bcopy_m(unsigned char *d, const unsigned char *s, unsigned n) {
@@ -281,21 +142,6 @@ void r5_vidbst_force_burst_off(void) {
         STORE(&g_sync_dirty, 1u);
         __atomic_fetch_add(&g_burst_rev, 1u, __ATOMIC_RELEASE);
     }
-}
-
-static unsigned og_selected(void) {
-    return r5_vidbst_og_enabled();
-}
-static int og_commit(unsigned raw) {
-    unsigned n = (raw - R5_OG_ROW_FIRST < R5_OG_ROW_COUNT) ? (raw - R5_OG_ROW_FIRST) : raw;
-    if (n >= R5_OG_ROW_COUNT) return -1;
-    STORE(&g_og_enable, n);
-    STORE(&g_cfg_dirty, 1u);
-    STORE(&g_sync_dirty, 1u);
-    STORE(&g_mpr_dirty, 1u);
-    (void)mpr_sync_og(n);
-    __atomic_fetch_add(&g_og_rev, 1u, __ATOMIC_RELEASE);
-    return 0;
 }
 
 static unsigned rawbit_selected(void) {
@@ -330,20 +176,6 @@ static int burst_commit(unsigned raw) {
         r5_stack_force_fstack_off();
         r5_stack_force_pxshift_off();
     }
-    return 0;
-}
-
-static unsigned dsq_selected(void) {
-    uint32_t v = LOAD(&g_dsq_mode);
-    return v < R5_DSQ_ROW_COUNT ? v : 0u;
-}
-static int dsq_commit(unsigned raw) {
-    unsigned n = (raw - R5_DSQ_ROW_FIRST < R5_DSQ_ROW_COUNT) ? (raw - R5_DSQ_ROW_FIRST) : raw;
-    if (n >= R5_DSQ_ROW_COUNT) return -1;
-    STORE(&g_dsq_mode, n);
-    STORE(&g_cfg_dirty, 1u);
-    STORE(&g_sync_dirty, 1u);
-    __atomic_fetch_add(&g_dsq_rev, 1u, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -394,59 +226,40 @@ static void init_one_vidb_menu(unsigned char *d, unsigned char (*rows)[0x80], st
 
 static void vidb_menus_init(void) {
     if (LOAD(&g_menus_init)) return;
-    init_one_vidb_menu(r5_og_menu_descriptor, g_og_rows, g_og_row_pairs, &g_menu_pairs[0],
-                       R5_OG_MENU_ID, R5_OG_ROW_FIRST, R5_OG_ROW_COUNT,
-                       R5_OG_TITLE_RESOURCE, R5_OG_NAME_RESOURCE, R5_OG_HELP_RESOURCE, R5_OG_ICON_ID,
-                       og_selected, og_commit, ret_not_blocked);
-    init_one_vidb_menu(r5_rawbit_menu_descriptor, g_rawbit_rows, g_rawbit_row_pairs, &g_menu_pairs[1],
+    init_one_vidb_menu(r5_rawbit_menu_descriptor, g_rawbit_rows, g_rawbit_row_pairs, &g_menu_pairs[0],
                        R5_RAWBIT_MENU_ID, R5_RAWBIT_ROW_FIRST, R5_RAWBIT_ROW_COUNT,
                        R5_RAWBIT_TITLE_RESOURCE, R5_RAWBIT_NAME_RESOURCE, R5_RAWBIT_HELP_RESOURCE, R5_RAWBIT_ICON_ID,
                        rawbit_selected, rawbit_commit, ret_not_blocked);
-    init_one_vidb_menu(r5_burst_menu_descriptor, g_burst_rows, g_burst_row_pairs, &g_menu_pairs[2],
+    init_one_vidb_menu(r5_burst_menu_descriptor, g_burst_rows, g_burst_row_pairs, &g_menu_pairs[1],
                        R5_BURST_MENU_ID, R5_BURST_ROW_FIRST, R5_BURST_ROW_COUNT,
                        R5_BURST_TITLE_RESOURCE, R5_BURST_NAME_RESOURCE, R5_BURST_HELP_RESOURCE, R5_BURST_ICON_ID,
                        burst_selected, burst_commit, r5_vidbst_burst_blocked);
-    init_one_vidb_menu(r5_dsq_menu_descriptor, g_dsq_rows, g_dsq_row_pairs, &g_menu_pairs[3],
-                       R5_DSQ_MENU_ID, R5_DSQ_ROW_FIRST, R5_DSQ_ROW_COUNT,
-                       R5_DSQ_TITLE_RESOURCE, R5_DSQ_NAME_RESOURCE, R5_DSQ_HELP_RESOURCE, R5_DSQ_ICON_ID,
-                       dsq_selected, dsq_commit, ret_not_blocked);
     STORE(&g_menus_init, 1u);
 }
 
 void r5_vidbst_menu_register_extra(void *m) {
     vidb_menus_init();
-    r5_native_menu_insert(m, g_menu_pairs, g_menu_pairs + 4);
+    r5_native_menu_insert(m, g_menu_pairs, g_menu_pairs + 2);
 }
 
 void r5_vidbst_rows_register_extra(void *m) {
     vidb_menus_init();
-    r5_native_row_insert(m, g_og_row_pairs, g_og_row_pairs + R5_OG_ROW_COUNT);
     r5_native_row_insert(m, g_rawbit_row_pairs, g_rawbit_row_pairs + R5_RAWBIT_ROW_COUNT);
     r5_native_row_insert(m, g_burst_row_pairs, g_burst_row_pairs + R5_BURST_ROW_COUNT);
-    r5_native_row_insert(m, g_dsq_row_pairs, g_dsq_row_pairs + R5_DSQ_ROW_COUNT);
 }
 
 unsigned r5_vidbst_menu_row_available(unsigned id) {
-    if (id - R5_OG_ROW_FIRST < R5_OG_ROW_COUNT) return 1u;
     if (id - R5_RAWBIT_ROW_FIRST < R5_RAWBIT_ROW_COUNT) return 1u;
     if (id - R5_BURST_ROW_FIRST < R5_BURST_ROW_COUNT) return !r5_vidbst_burst_blocked();
-    if (id - R5_DSQ_ROW_FIRST < R5_DSQ_ROW_COUNT) return 1u;
     return 0u;
 }
 
 unsigned r5_vidbst_row_parent(unsigned id) {
-    if (id - R5_OG_ROW_FIRST < R5_OG_ROW_COUNT) return R5_OG_MENU_ID;
     if (id - R5_RAWBIT_ROW_FIRST < R5_RAWBIT_ROW_COUNT) return R5_RAWBIT_MENU_ID;
     if (id - R5_BURST_ROW_FIRST < R5_BURST_ROW_COUNT) return R5_BURST_MENU_ID;
-    if (id - R5_DSQ_ROW_FIRST < R5_DSQ_ROW_COUNT) return R5_DSQ_MENU_ID;
     return 0u;
 }
 
-unsigned r5_vidbst_og_gui_changed(void) {
-    uint32_t r = LOAD(&g_og_rev);
-    if (r == g_og_gui_rev) return 0u;
-    g_og_gui_rev = r; return 1u;
-}
 unsigned r5_vidbst_rawbit_gui_changed(void) {
     uint32_t r = LOAD(&g_rawbit_rev);
     if (r == g_rawbit_gui_rev) return 0u;
@@ -457,21 +270,8 @@ unsigned r5_vidbst_burst_gui_changed(void) {
     if (r == g_burst_gui_rev) return 0u;
     g_burst_gui_rev = r; return 1u;
 }
-unsigned r5_vidbst_dsq_gui_changed(void) {
-    uint32_t r = LOAD(&g_dsq_rev);
-    if (r == g_dsq_gui_rev) return 0u;
-    g_dsq_gui_rev = r; return 1u;
-}
 
 const char *r5_vidbst_menu_text(unsigned id) {
-    /* 0x642: Native Video Aspect (Stock 16:9 / 3:2 Open Gate / 2.35:1 Native Widescreen) */
-    if (id == R5_OG_TITLE_RESOURCE) return "视频原生画幅";
-    if (id == R5_OG_NAME_RESOURCE + 0u) return "关 (原厂16:9)";
-    if (id == R5_OG_NAME_RESOURCE + 1u) return "3:2 片门全开 (3840x2560)";
-    if (id == R5_OG_NAME_RESOURCE + 2u) return "2.35:1 宽银幕 (3840x1632)";
-    if (id == R5_OG_HELP_RESOURCE)
-        return "原生切换4K视频画幅(非遮罩)：3:2片门全开(仅全幅24/25/30p)或2.35:1宽银幕(24-60p全幅/S35)；关代理，切回放刷新预览";
-
     /* 0x643: RAW Bit-Depth */
     if (id == R5_RAWBIT_TITLE_RESOURCE) return "RAW 色深模式";
     if (id == R5_RAWBIT_NAME_RESOURCE + 0u) return "原厂自动";
@@ -489,23 +289,6 @@ const char *r5_vidbst_menu_text(unsigned id) {
             return "请先关闭像素转换多重拍摄及对焦包围后再开启电子连拍加速";
         return "解除电子快门Hi+限速(APS-C 26MP约14-20fps/全幅12b提速)；机械及前帘快门硬锁≤10fps；与堆栈合成互斥";
     }
-
-    /* 0x645: Anamorphic De-Squeeze Display (switch avoids PIE ABS64 pointer tables) */
-    if (id == R5_DSQ_TITLE_RESOURCE) return "反挤压显示";
-    switch (id - R5_DSQ_NAME_RESOURCE) {
-    case 0u: return "关 / 3:2 满屏";
-    case 1u: return "2:1 (1.33x)";
-    case 2u: return "2.25:1 (1.5x)";
-    case 3u: return "2.4:1 (1.6x)";
-    case 4u: return "2.55:1 (1.7x)";
-    case 5u: return "1.33V (竖拍)";
-    case 6u: return "1.5V (竖拍)";
-    case 7u: return "1.6V (竖拍)";
-    case 8u: return "1.7V (竖拍)";
-    default: break;
-    }
-    if (id == R5_DSQ_HELP_RESOURCE)
-        return "视频档位LCD与EVF实时变形反挤压监看(自动适配16:9/3:2片门全开/2.35:1)；退出菜单即生效";
 
     return 0;
 }
@@ -572,10 +355,10 @@ static void save_cfg_emmc(void) {
     struct vidb_store s = {0};
     uint8_t buf[VIDB_FILE_SIZE];
     if (vidb_store_begin(&s)) return;
-    r5_vidbst_encode_file((uint8_t)LOAD(&g_og_enable),
+    r5_vidbst_encode_file(0u,
                           (uint8_t)LOAD(&g_rawbit_mode),
                           (uint8_t)LOAD(&g_burst_boost),
-                          (uint8_t)LOAD(&g_dsq_mode),
+                          0u,
                           buf);
     (void)vidb_emmc_atomic_write(&s.dir, buf);
     vidb_store_end(&s);
@@ -587,13 +370,13 @@ static void send_vidb_cp(void) {
     pkt[0] = VIDB_IPC_TAG;
     pkt[1] = VIDB_IPC_VER;
     pkt[2] = VIDB_OP_SET_CFG;
-    pkt[3] = VIDB_F_ALL;
+    pkt[3] = (uint8_t)(VIDB_F_RAW_BIT | VIDB_F_BURST_BOOST);
     v_put32(pkt + 4u, VIDB_MAGIC);
     v_put32(pkt + 8u, ++g_sync_seq);
     pkt[16] = (uint8_t)r5_vidbst_rawbit_mode();
     pkt[17] = (uint8_t)r5_vidbst_burst_enabled();
-    pkt[18] = (uint8_t)r5_vidbst_og_enabled();
-    pkt[19] = (uint8_t)r5_vidbst_dsq_mode();
+    pkt[18] = 0u;
+    pkt[19] = 0u;
     v_put32(pkt + 12u, fnv1a_skip(pkt, VIDB_SET_CFG_LEN, 12u));
     if (r5_native_ap_send(0, pkt, VIDB_SET_CFG_LEN) != 0) {
         STORE(&g_sync_dirty, 1u);
@@ -614,31 +397,24 @@ void r5_vidbst_boot(int cold) {
             struct r5_vidbst_file parsed;
             if (vidb_emmc_read(&s.dir, buf, &got_len) == 0 &&
                 r5_vidbst_decode_file(buf, got_len, &parsed) == 0) {
-                STORE(&g_og_enable, parsed.og_enable);
                 STORE(&g_rawbit_mode, parsed.raw_bit_mode);
                 STORE(&g_burst_boost, parsed.elec_burst_boost);
-                STORE(&g_dsq_mode, parsed.dsq_mode);
+                if (parsed.og_enable != 0u || parsed.dsq_mode != 0u) {
+                    /* Auto-clear obsolete 4.18..4.24 OG/DSQ bits in eMMC VIDBST.BIN */
+                    STORE(&g_cfg_dirty, 1u);
+                }
             } else {
-                STORE(&g_og_enable, 0u);
                 STORE(&g_rawbit_mode, 0u);
                 STORE(&g_burst_boost, 0u);
-                STORE(&g_dsq_mode, 0u);
             }
             vidb_store_end(&s);
             STORE(&g_boot_done, 1u);
-            __atomic_fetch_add(&g_og_rev, 1u, __ATOMIC_RELEASE);
             __atomic_fetch_add(&g_rawbit_rev, 1u, __ATOMIC_RELEASE);
             __atomic_fetch_add(&g_burst_rev, 1u, __ATOMIC_RELEASE);
-            __atomic_fetch_add(&g_dsq_rev, 1u, __ATOMIC_RELEASE);
         }
     }
-    /* Re-push CP & MPR state on both cold boot and warm wake. */
-    STORE(&g_mpr_retry_ticks, 0u);
+    /* Re-push CP RAW bit-depth & Burst state on both cold boot and warm wake. */
     STORE(&g_sync_dirty, 1u);
-    STORE(&g_mpr_dirty, 1u);
-    if (mpr_sync_og(r5_vidbst_og_enabled()) == 0) {
-        STORE(&g_mpr_dirty, 0u);
-    }
 }
 
 void r5_vidbst_service(void) {
@@ -646,16 +422,6 @@ void r5_vidbst_service(void) {
 
     if (__atomic_exchange_n(&g_cfg_dirty, 0u, __ATOMIC_ACQ_REL)) {
         save_cfg_emmc();
-    }
-
-    if (__atomic_exchange_n(&g_mpr_dirty, 0u, __ATOMIC_ACQ_REL)) {
-        if (mpr_sync_og(r5_vidbst_og_enabled()) != 0) {
-            uint32_t tries = LOAD(&g_mpr_retry_ticks);
-            if (tries < 100u) {
-                STORE(&g_mpr_retry_ticks, tries + 1u);
-                STORE(&g_mpr_dirty, 1u);
-            }
-        }
     }
 
     if (__atomic_exchange_n(&g_sync_dirty, 0u, __ATOMIC_ACQ_REL)) {

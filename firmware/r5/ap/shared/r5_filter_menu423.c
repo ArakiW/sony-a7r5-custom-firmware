@@ -23,10 +23,8 @@ _Static_assert(R5_SPOT_ROW_FIRST + R5_SPOT_ROW_COUNT <= R5_MEXP_ROW_FIRST, "spot
 _Static_assert(R5_MEXP_ROW_FIRST + R5_MEXP_ROW_COUNT <= R5_FSTACK_ROW_FIRST, "mexp/fstack row overlap");
 _Static_assert(R5_FSTACK_ROW_FIRST + R5_FSTACK_ROW_COUNT <= R5_PXSHIFT_ROW_FIRST, "fstack/pxshift row overlap");
 _Static_assert(R5_PXSHIFT_ROW_FIRST + R5_PXSHIFT_ROW_COUNT <= R5_DCAL_ROW_FIRST, "pxshift/dcal row overlap");
-_Static_assert(R5_DCAL_ROW_FIRST + R5_DCAL_ROW_COUNT <= R5_OG_ROW_FIRST, "dcal/og row overlap");
-_Static_assert(R5_OG_ROW_FIRST + R5_OG_ROW_COUNT <= R5_RAWBIT_ROW_FIRST, "og/rawbit row overlap");
+_Static_assert(R5_DCAL_ROW_FIRST + R5_DCAL_ROW_COUNT <= R5_RAWBIT_ROW_FIRST, "dcal/rawbit row overlap");
 _Static_assert(R5_RAWBIT_ROW_FIRST + R5_RAWBIT_ROW_COUNT <= R5_BURST_ROW_FIRST, "rawbit/burst row overlap");
-_Static_assert(R5_BURST_ROW_FIRST + R5_BURST_ROW_COUNT <= R5_DSQ_ROW_FIRST, "burst/dsq row overlap");
 extern unsigned r5_filter_selected(void);
 extern int r5_filter_request(unsigned);
 extern uint32_t r5_filter_available_mask(void);
@@ -111,18 +109,18 @@ void r5_filter_rows_register(void *m,const void *begin,const void *end){
 }
 unsigned r5_filter_menu_normalize(void *self,unsigned id){
  if(id==R5SOUND_MENU_ID||id==R5SOUND_VOLUME_MENU_ID||id==R5FOCUS_MENU_ID||id==R5FOCUS_VOLUME_MENU_ID){r5sound_menu_catalog_changed();return id;}
- if(id==R5_LENSWB_MENU_ID||id==R5_UHDR_MENU_ID||id==R5_RF_MENU_ID||id==R5_SPOT_MENU_ID||id==R5_MEXP_MENU_ID||id==R5_FSTACK_MENU_ID||id==R5_PXSHIFT_MENU_ID||id==R5_DCAL_MENU_ID||id==R5_OG_MENU_ID||id==R5_RAWBIT_MENU_ID||id==R5_BURST_MENU_ID||id==R5_DSQ_MENU_ID)return id;
+ if(id==R5_LENSWB_MENU_ID||id==R5_UHDR_MENU_ID||id==R5_RF_MENU_ID||id==R5_SPOT_MENU_ID||id==R5_MEXP_MENU_ID||id==R5_FSTACK_MENU_ID||id==R5_PXSHIFT_MENU_ID||id==R5_DCAL_MENU_ID||id==R5_RAWBIT_MENU_ID||id==R5_BURST_MENU_ID)return id;
  return id==R5_FILTER_MENU_ID?id:r5_native_menu_normalize(self,id);
 }
 unsigned r5_filter_row_normalize(void *self,unsigned id){
- return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT||id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT||id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT||id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT||id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT||id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT||id-R5_OG_ROW_FIRST<R5_OG_ROW_COUNT||id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT||id-R5_DSQ_ROW_FIRST<R5_DSQ_ROW_COUNT||id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?id:r5_native_row_normalize(self,id);
+ return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT||id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT||id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT||id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT||id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT||id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT||id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT||id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?id:r5_native_row_normalize(self,id);
 }
 static unsigned row_available(unsigned id){
  unsigned n=id-R5_FILTER_ROW_FIRST;
  return n==0 || (n<R5_FILTER_ROW_COUNT && ((r5_filter_available_mask()>>(n-1))&1u));
 }
 static unsigned is_vidbst_row(unsigned id){
- return id-R5_OG_ROW_FIRST<R5_OG_ROW_COUNT||id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT||id-R5_DSQ_ROW_FIRST<R5_DSQ_ROW_COUNT;
+ return id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT;
 }
 unsigned r5_filter_row_available(void *self,unsigned id){
  return id-R5SOUND_ROW_FIRST<R5SOUND_ROW_COUNT||id-R5SOUND_VOLUME_ROW_FIRST<R5SOUND_VOLUME_ROW_COUNT||id-R5FOCUS_ROW_FIRST<R5FOCUS_ROW_COUNT||id-R5FOCUS_VOLUME_ROW_FIRST<R5FOCUS_VOLUME_ROW_COUNT?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):is_vidbst_row(id)?r5_vidbst_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available(self,id);

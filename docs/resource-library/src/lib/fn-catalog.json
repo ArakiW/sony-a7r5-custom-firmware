@@ -340,19 +340,6 @@
       "iconId": "0x02001e7b"
     },
     {
-      "slot": 1602,
-      "mid": 1602,
-      "zh": "视频原生画幅 (3:2 / 2.35:1)",
-      "en": "Native Video Aspect (3:2 OG / 2.35:1)",
-      "short": "OG/235",
-      "group": "魔改独家功能",
-      "custom": true,
-      "still": true,
-      "movie": true,
-      "iconKey": "opengate",
-      "iconId": "0x02001e7c"
-    },
-    {
       "slot": 1603,
       "mid": 1603,
       "zh": "RAW 色深模式",
@@ -377,19 +364,6 @@
       "movie": true,
       "iconKey": "burst",
       "iconId": "0x02001e7e"
-    },
-    {
-      "slot": 1605,
-      "mid": 1605,
-      "zh": "反挤压显示",
-      "en": "Anamorphic De-Squeeze",
-      "short": "ANAM",
-      "group": "魔改独家功能",
-      "custom": true,
-      "still": true,
-      "movie": true,
-      "iconKey": "desqueeze",
-      "iconId": "0x02001e7f"
     },
     {
       "slot": 8,
