@@ -116,9 +116,9 @@ static const uint8_t  k_dsq_v[VIDB_DSQ_COUNT] = { 0u,  0u,  0u,   0u,   0u, 1u, 
 
 int r5_dsq_rewrite_packet(uint8_t *buf, uint32_t sel, uint32_t og) {
     uint32_t is_og32 = (og == VIDB_OG_ON) ? 1u : 0u;
+    uint32_t is_w235 = (og == VIDB_OG_W235) ? 1u : 0u;
     if (!buf || sel >= VIDB_DSQ_COUNT) return 0;
-    /* Stock 16:9 (0) and Native 2.35:1 (2) with sel==0 stay automatic so CP VDF renders exact 16:9 / 2.35:1 */
-    if (sel == 0u && !is_og32) return 0;
+    if (sel == 0u && !is_og32 && !is_w235) return 0;
     if (v_get16(buf + 2u) != 0x0147u) return 0;
 
     uint8_t *found = 0;
@@ -143,6 +143,12 @@ int r5_dsq_rewrite_packet(uint8_t *buf, uint32_t sel, uint32_t og) {
     uint32_t h0 = v_get16(found + 18u);
     if (is_og32 && (sel == 0u || k_dsq_v[sel])) {
         x0 = 0u; y0 = 0u; w0 = 640u; h0 = 480u;
+    } else if (is_w235 && (sel == 0u || k_dsq_v[sel])) {
+        /* 40:17 (3840x1632) vs 16:9 height ratio = (17/40)/(9/16) = 34/45:
+         * 404 -> 306 (y=87) on 3:2 rear LCD; 360 -> 272 (y=104) on 4:3 panel. */
+        uint32_t hw = ((h0 * 34u / 45u) + 1u) & ~1u;
+        y0 = y0 + (h0 - hw) / 2u;
+        h0 = hw;
     }
     uint32_t p = k_dsq_p[sel], q = k_dsq_q[sel];
     if (sel == 0u) {
@@ -195,11 +201,17 @@ uint32_t r5_vidbst_burst_enabled(void) { return LOAD(&g_burst_boost) ? 1u : 0u; 
 uint32_t r5_vidbst_dsq_mode(void)      { uint32_t v = LOAD(&g_dsq_mode); return v < VIDB_DSQ_COUNT ? v : 0u; }
 
 /* ---------------- Native op-0x147 De-Squeeze Entry (from r5_dsq_opt_hook.S) ----------------
- * Ver. 4.21: 3:2 Open Gate, 2.35:1 Native, and all 9 Anamorphic De-Squeeze modes are rendered
- * natively in CP FIT_FN (0x1f0e82) + RATIO_FN (0x1f10a0) + AF rect tables (0xe89794/80c/884)
- * for BOTH Rear LCD and EVF. Keep op-0x147 rows automatic (row[1]=1) to avoid double-squeezing. */
+ * Ver. 4.24: On A7R V Rear LCD, stock AP op-0x147 sends (0,38,640,404) which causes CP 0x001f11f0
+ * to take the explicit branch (0x001f122a) and bypass FIT_FN/RATIO_FN. Rewriting the LCD row here
+ * (3:2 OG -> 0,0,640,480; 2.35:1 -> 0,87,640,306; DSQ 1..8 -> exact letterbox/pillarbox, found[1]=0)
+ * fixes Rear LCD preview with zero double-squeeze, while EVF keeps using CP FIT_FN + RATIO_FN. */
 void r5_dsq_hook_c(uint8_t *buf) {
-    (void)buf;
+    uint32_t sel = LOAD(&g_dsq_mode);
+    uint32_t og = r5_vidbst_og_enabled();
+    if (sel >= VIDB_DSQ_COUNT || (sel == 0u && og == VIDB_OG_OFF)) return;
+    uint32_t *m = r5_dsq_native_sysmode();
+    if (!m || *m != 3u) return; /* Movie mode only */
+    (void)r5_dsq_rewrite_packet(buf, sel, og);
 }
 
 /* ---------------- AP -> MPR Runtime Open Gate / 2.35:1 Flag Sync ---------------- */

@@ -89,13 +89,32 @@ int main(void) {
         assert(rd16(r + 12) == exp_og_404[sel][0] && rd16(r + 14) == exp_og_404[sel][1] &&
                rd16(r + 16) == exp_og_404[sel][2] && rd16(r + 18) == exp_og_404[sel][3]);
 
-        /* Native 2.35:1 (og == 2): sel==0 stays automatic for CP VDF 40:17; sel>0 matches stock non-OG32 base */
+        /* Native 2.35:1 (og == 2): sel==0 -> (0,87,640,306); H-mode 1..4 matches 404 base; V-mode 5..8 uses y=87,h=306 */
+        const uint16_t exp_w235_404[9][4] = {
+            { 0, 87, 640, 306 },
+            { 0, 60, 640, 360 },
+            { 0, 80, 640, 320 },
+            { 0, 90, 640, 300 },
+            { 0, 99, 640, 282 },
+            { 80, 87, 480, 306 },
+            { 107, 87, 426, 306 },
+            { 120, 87, 400, 306 },
+            { 132, 87, 376, 306 },
+        };
         make_op147_pkt(pkt, 38, 404, 0);
         chg = r5_dsq_rewrite_packet(pkt, sel, 2u);
-        assert(chg == (sel != 0u));
-        assert(r[1] == (sel == 0u ? 1u : 0u));
-        assert(rd16(r + 12) == exp_stock_404[sel][0] && rd16(r + 14) == exp_stock_404[sel][1] &&
-               rd16(r + 16) == exp_stock_404[sel][2] && rd16(r + 18) == exp_stock_404[sel][3]);
+        assert(chg == 1);
+        assert(r[1] == 0u);
+        assert(rd16(r + 12) == exp_w235_404[sel][0] && rd16(r + 14) == exp_w235_404[sel][1] &&
+               rd16(r + 16) == exp_w235_404[sel][2] && rd16(r + 18) == exp_w235_404[sel][3]);
+    }
+    /* Native 2.35:1 on 4:3 panel (dy=60, dh=360) -> (0, 104, 640, 272) */
+    {
+        uint8_t pkt[584];
+        make_op147_pkt(pkt, 60, 360, 0);
+        assert(r5_dsq_rewrite_packet(pkt, 0u, 2u) == 1);
+        const uint8_t *r = pkt + 8 + 2 * 32;
+        assert(r[1] == 0u && rd16(r + 12) == 0 && rd16(r + 14) == 104 && rd16(r + 16) == 640 && rd16(r + 18) == 272);
     }
     /* Duplicate matching row or wrong opcode -> must refuse & leave stock */
     {

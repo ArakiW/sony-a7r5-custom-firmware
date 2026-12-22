@@ -32,18 +32,36 @@ avcam_og_clip_hook:
 1:
     ret
 
-/* Hook at 0x21b510 (replaces: cmp x24, x8).
- * If x24 == 0x960000 (3840 * 2560), clear C flag (cmp xzr, #1) so
+/* Hook at 0x21b510 (replaces: cmp x24, x8; x8 = 0x870001 > 0).
+ * If x24 == 0x960000 (3840 * 2560), compare 0 vs x8 (clears C flag) so
  * subsequent `cinc w26, w8, hs` keeps w26 = 2 (4K unit IDs) instead of 3 (8K). */
 .global avcam_og_unit_hook
 avcam_og_unit_hook:
     movz    x16, #0x96, lsl #16
     cmp     x24, x16
-    b.ne    1f
-    cmp     xzr, x16
+    csel    x16, xzr, x24, eq
+    cmp     x16, x8
     ret
+
+/* Hook at 0x21c174 in setup_imola (replaces: strh w8, [x20, #0xa], ImolaCreateCh.Vsize).
+ * Stock setup_imola loads [desc+0x80] (unpatched 2160) at 0x21c154 and stores it to [x20+#0xa]
+ * at 0x21c174. NZCV is live across 0x21c154 (for cset w11 at 0x21c15c) but DEAD at 0x21c174,
+ * and w8 is immediately overwritten at 0x21c178. Clobbers only w8, x16, x17, NZCV. */
+.global avcam_og_vsize_hook
+avcam_og_vsize_hook:
+    cmp     w8, #0x870
+    b.ne    1f
+    adrp    x16, avcam_og_rw_base
+    add     x16, x16, :lo12:avcam_og_rw_base
+    ldr     w17, [x16, #0]
+    cmp     w17, #0xa00
+    b.eq    2f
+    cmp     w17, #0x660
+    b.ne    1f
+2:
+    mov     w8, w17
 1:
-    cmp     x24, x8
+    strh    w8, [x20, #0xa]
     ret
 
 /* Hook at 0x22323c (replaces: ldrh w17, [x19, #0xa]).
@@ -71,7 +89,8 @@ avcam_og_desc_hook:
     ret
 
 /* Hooks at 0x223484 (HEVC, replaces: str x14, [x9]) and 0x2234e0 (AVC, str x14, [x10]).
- * Preserves x0..x15, x18..x30, sp (clobbers only x16, x17, NZCV). */
+ * In 0x22344c..0x2235c4 (void fn, sole caller 0x21c1fc overwrites x0..x3 immediately),
+ * x0..x3, x16, x17, NZCV are dead across both hook sites; x8..x15, x18..x30, sp preserved. */
 .global avcam_og_prof_hevc
 avcam_og_prof_hevc:
     mov     x17, x9
@@ -84,15 +103,12 @@ avcam_og_prof_avc:
 .Lavcam_prof_common:
     adrp    x16, avcam_og_rw_base
     add     x16, x16, :lo12:avcam_og_rw_base
-    stp     x0, x1, [sp, #-0x20]!
-    ldr     w0, [x16, #0]
-    cmp     w0, #0xa00
+    ldr     w3, [x16, #0]
+    cmp     w3, #0xa00
     b.eq    1f
-    cmp     w0, #0x660
+    cmp     w3, #0x660
     b.ne    .Lstock_prof
 1:
-    stp     x2, x3, [sp, #0x10]
-    mov     w3, w0
     /* Toggle slot (strictly 0 or 1, immune to cold-boot DRAM garbage) -> dst = og_rw + 0x40 + slot * 0x100 */
     ldr     w0, [x16, #4]
     and     w0, w0, #1
@@ -107,7 +123,7 @@ avcam_og_prof_avc:
     ldr     x0, [x14, x2]
     str     x0, [x16, x2]
     b.ne    2b
-    /* Patch exact 4 fields across all A7R5 4.00 4K HEVC (+0x8c) & AVC/S-I (+0x90) profiles */
+    /* Patch exact fields across all A7R5 4.00 4K HEVC (+0x8c) & AVC/S-I (+0x56, +0x90) profiles */
     ldrh    w0, [x16, #0x06]
     cmp     w0, #0x870
     b.ne    3f
@@ -119,15 +135,10 @@ avcam_og_prof_avc:
     str     w3, [x16, #0x38]
 4:
     ldrh    w0, [x16, #0x56]
-    lsr     w1, w3, #1              /* 2560->1280 (0x500), 1632->816 (0x330) */
-    cmp     w0, #0x430
-    b.eq    42f
-    cmp     w0, #0x440
+    sub     w0, w0, #0x430
+    tst     w0, #~0x10              /* matches 0x430 (1072) or 0x440 (1088) only */
     b.ne    5f
-    cmp     w3, #0xa00
-    b.eq    42f
-    add     w1, w1, #0x10           /* 1088 -> 832 (0x340) for 1632 */
-42:
+    lsr     w1, w3, #1              /* 2560->1280 (0x500), 1632->816 (0x330), exact 16-row MB halves */
     strh    w1, [x16, #0x56]
 5:
     ldrh    w0, [x16, #0x8c]        /* HEVC (XAVC HS 4K): all 92 profiles store 2160 at +0x8c */
@@ -141,10 +152,7 @@ avcam_og_prof_avc:
     strh    w3, [x16, #0x90]
 7:
     str     x16, [x17]
-    ldp     x2, x3, [sp, #0x10]
-    ldp     x0, x1, [sp], #0x20
     ret
 .Lstock_prof:
     str     x14, [x17]
-    ldp     x0, x1, [sp], #0x20
     ret

@@ -86,6 +86,10 @@ def patch_avcam(raw,output):
     edit(0x197280,branch(0x197280,symbols['avcam_og_clip_hook'],True))
     assert image[0x21b510:0x21b514]==bytes.fromhex('1f0308eb')
     edit(0x21b510,branch(0x21b510,symbols['avcam_og_unit_hook'],True))
+    # Ver. 4.24: Hook ImolaCreateCh.Vsize store (strh w8, [x20, #0xa]) so 3840x2560 / 3840x1632
+    # channel creation receives the real height instead of unpatched stock descriptor [x26+0x80]=2160.
+    assert image[0x21c174:0x21c178]==bytes.fromhex('88160079')
+    edit(0x21c174,branch(0x21c174,symbols['avcam_og_vsize_hook'],True))
     assert image[0x22323c:0x223240]==bytes.fromhex('71164079')
     edit(0x22323c,branch(0x22323c,symbols['avcam_og_desc_hook'],True))
     assert image[0x223484:0x223488]==bytes.fromhex('2e0100f9')
@@ -94,6 +98,7 @@ def patch_avcam(raw,output):
     edit(0x2234e0,branch(0x2234e0,symbols['avcam_og_prof_avc'],True))
     # 原RAM/BSS范围保持。程序自身的RAM快照搬到新增代码之后，OG RW 紧随快照之后。
     code_end=0xc5b380+len(heif)
+    if code_end>0xc5c000:raise ValueError(f'AVCAM 超出 nflasha3 FAT 簇上限 0xc5c000: code_end={code_end:#x}')
     if code_end>backup_start or tail_end+4>0x1000000:raise ValueError('AVCAM 布局超出原厂16MiB可执行保留区')
     for at,register in ((0x2db28,9),(0x2db58,20),(0x2dc30,0),(0x2dc50,0),(0x2e22c,1)):
         delta=((backup_start&~4095)-(at&~4095))//4096
