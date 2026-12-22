@@ -43,11 +43,47 @@ mpr_og_comb_\reg:
 
 DEFINE_COMB_GETTER x0
 DEFINE_COMB_GETTER x1
-DEFINE_COMB_GETTER x24
 DEFINE_COMB_GETTER x25
 
+/* Ver. 4.23: Height-reading g_videoParamComb getters at 0x0d2e38 (Main, fps=[x20+#0x770])
+ * and 0x0d3118 (Sub, fps=[x20+#0x78c]). DefStruct::FrameRate: 0=23.976p, 1=24p, 2=25p, 3=29.97p
+ * are 3:2 Open Gate safe; >= 4 (50i/50p/59.94i/59.94p/100p/120p/200p/240p) MUST stay stock 2160! */
+.macro DEFINE_COMB_X24_GUARDED name, fps_off
+.global \name
+\name:
+    adrp    x16, mpr_og_rw_va
+    add     x16, x16, :lo12:mpr_og_rw_va
+    ldr     w16, [x16]
+    movz    w17, #0x474f
+    movk    w17, #0x3233, lsl #16
+    sub     w17, w16, w17
+    cbz     w17, 2f
+    movz    w17, #0x3257
+    movk    w17, #0x3533, lsl #16
+    sub     w17, w16, w17
+    cbz     w17, 3f
+1:
+    ldr     x24, [x24, #0xa50]
+    ret
+2:
+    ldr     w17, [x20, #\fps_off]
+    cmp     w17, #3
+    b.hi    1b
+    adrp    x24, mpr_og_comb_va
+    add     x24, x24, :lo12:mpr_og_comb_va
+    ret
+3:
+    adrp    x24, mpr_w235_comb_va
+    add     x24, x24, :lo12:mpr_w235_comb_va
+    ret
+.endm
+
+DEFINE_COMB_X24_GUARDED mpr_og_comb_x24_main, 0x770
+DEFINE_COMB_X24_GUARDED mpr_og_comb_x24_sub,  0x78c
+
 /* Hooks at 0x222a34 and 0x222a80 in pure leaf function 0x2229bc (B, NOT BL! replaces: mov w6, #0x870).
- * NEVER touches x30 (caller return address); preserves NZCV and all regs except w6, x16, x17. */
+ * NEVER touches x30 (caller return address); preserves NZCV and all regs except w6, x16, x17.
+ * Ver. 4.23: Guard OG32 against [x1 + 0x18] > 3 (50p/60p/100p/120p+ -> stock 2160). */
 .macro DEFINE_MP4_HEIGHT name, ret_sym
 .global \name
 \name:
@@ -62,9 +98,13 @@ DEFINE_COMB_GETTER x25
     movk    w17, #0x3533, lsl #16
     sub     w17, w16, w17
     cbz     w17, 3f
+1:
     mov     w6, #0x870
     b       \ret_sym
 2:
+    ldr     w17, [x1, #0x18]
+    cmp     w17, #3
+    b.hi    1b
     mov     w6, #0xa00
     b       \ret_sym
 3:
@@ -113,6 +153,14 @@ mpr_og_xml_init:
     movk    w8, #0x3233, lsl #16
     cmp     w10, w8
     b.ne    .Lxml_chk_w235
+    /* Ver. 4.23: Guard OG32 XML against 50/60/100/120p (num=[x20+#0x54], den=[x20+#0x58]; allow num <= 31*den). */
+    ldr     w10, [x20, #0x54]
+    ldr     w11, [x20, #0x58]
+    cbz     w11, .Lxml_done
+    mov     w8, #31
+    mul     w8, w8, w11
+    cmp     w10, w8
+    b.hi    .Lxml_done
     cmp     w0, #0x870
     b.eq    .Lxml_set_og32
     cmp     w0, #0xa00

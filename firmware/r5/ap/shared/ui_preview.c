@@ -13,6 +13,8 @@ extern unsigned r5_ui_original_guide_model_0(void *, unsigned);
 extern unsigned r5_ui_original_guide_model_1(void *, unsigned);
 extern unsigned r5_ui_original_guide_shootmode_0(void *, unsigned);
 extern unsigned r5_ui_original_guide_shootmode_1(void *, unsigned);
+extern unsigned r5_ui_original_guide_big6_0(void *, unsigned);
+extern unsigned r5_ui_original_guide_big6_1(void *, unsigned);
 extern void r5_ui_native_guide_rect(void *, unsigned, unsigned, const r5_ui_rect *, unsigned);
 extern void r5_ui_native_widget_mode(void *, unsigned);
 extern void r5_ui_native_model_lock(void *);
@@ -79,6 +81,20 @@ static unsigned guide_shootmode(void *presenter, unsigned row, unsigned page) {
 unsigned r5_ui_guide_shootmode_0(void *presenter, unsigned row) { return guide_shootmode(presenter, row, 0); }
 unsigned r5_ui_guide_shootmode_1(void *presenter, unsigned row) { return guide_shootmode(presenter, row, 1); }
 
+/* Gate 4 (Movie Big 6 overlay suppression) for shoot585 LCD (row 4) and shoot442 EVF (row 3).
+ * Native table disables AspectGuideDisplay whenever Movie + Big 6 is active (0x02dc0b60 == 1);
+ * allow it strictly when Pro Tools live overlays (Spot Meter / Rangefinder / MEXP) are enabled. */
+static unsigned guide_big6(void *presenter, unsigned row, unsigned page) {
+    unsigned allowed = page ? r5_ui_original_guide_big6_1(presenter, row) :
+                              r5_ui_original_guide_big6_0(presenter, row);
+    if (!allowed && row == (page ? 3u : 4u) && r5_pro_any_overlay_active()) {
+        return 1u;
+    }
+    return allowed;
+}
+unsigned r5_ui_guide_big6_0(void *presenter, unsigned row) { return guide_big6(presenter, row, 0); }
+unsigned r5_ui_guide_big6_1(void *presenter, unsigned row) { return guide_big6(presenter, row, 1); }
+
 /* R5 product2 -> internal23 -> feature3 -> column16. Adapt only the static
  * model gate and only the completed private Guide. Original exposure/display/
  * output gates and the second page's subsequent bulk rejection remain live. */
@@ -95,9 +111,9 @@ static unsigned guide_model(void *presenter, unsigned row, unsigned page) {
     if (!parameters || get32(parameters, row * 16) != 61) return allowed;
     unsigned char *parameter = getptr(parameters, row * 16 + 8);
     struct r5_ui_guide_slot *s = guide(parameter);
-    if (!s || s < r5_ui_guides + page * 6 || s >= r5_ui_guides + (page + 1) * 6 ||
-        !parameter[0x44]) return allowed;
-    if (!pro_on && (!s->token || s->token != selected)) return allowed;
+    if (!s || s < r5_ui_guides + page * 6 || s >= r5_ui_guides + (page + 1) * 6) return allowed;
+    if (pro_on) return 1;
+    if (!parameter[0x44] || !s->token || s->token != selected) return allowed;
     return 1;
 }
 unsigned r5_ui_guide_model_0(void *presenter, unsigned row) { return guide_model(presenter, row, 0); }
@@ -125,7 +141,7 @@ void r5_ui_guide_produce(void *context, void *parameter, void *changed, const vo
                      __ATOMIC_RELEASE);
     int has_aspect = (r5_ui_selection_id(selected) != 0u) &&
                      disp_mode == 2u && get32(snapshot, 0x24b0) == 0u;
-    int has_pro = r5_pro_any_overlay_active() && (disp_mode != 0u);
+    int has_pro = r5_pro_any_overlay_active();
     if (!s || (!has_aspect && !has_pro)) {
         r5_ui_native_guide_producer(context, parameter, changed, snapshot); return;
     }
@@ -135,15 +151,19 @@ void r5_ui_guide_produce(void *context, void *parameter, void *changed, const vo
     if (s->parameter != parameter || s->generation != generation) return;
     unsigned char *par = (unsigned char *)parameter;
     if (!par[0x44] && has_pro) {
-        /* Aspect != 3:2, Movie mode, or native cleared [par+0x44]: populate live viewport from snapshot */
+        /* Aspect != 3:2, Movie mode, or native cleared [par+0x44]: populate live viewport from snapshot
+         * with safe 640x480 full-plane fallback so Movie Big 6 / S&Q HUD always renders cleanly. */
         uint32_t vx = get32(snapshot, 0x2500), vy = get32(snapshot, 0x2520);
         uint32_t vw = get32(snapshot, 0x2540), vh = get32(snapshot, 0x2560);
         if (vw > 16u && vh > 16u && vx + vw <= 640u && vy + vh <= 480u) {
             put32(par, 0x30, vx); put32(par, 0x34, vy);
             put32(par, 0x38, vw); put32(par, 0x3c, vh);
-            par[0x46] = (get32(snapshot, 0x2688) == 4u) ? 1u : 0u;
-            par[0x44] = 1u;
+        } else {
+            put32(par, 0x30, 0u); put32(par, 0x34, 0u);
+            put32(par, 0x38, 640u); put32(par, 0x3c, 480u);
         }
+        par[0x46] = (get32(snapshot, 0x2688) == 4u) ? 1u : 0u;
+        par[0x44] = 1u;
     }
     if (!par[0x44]) return;
     par[0x2c] = 1;
@@ -160,7 +180,7 @@ void r5_ui_guide_update(void *owner) {
     uint32_t selected = r5_aspect_token();
     int has_aspect = (s && s->token && s->token == selected && r5_ui_selection_id(selected) &&
                       parameter[0x2c] && parameter[0x44]);
-    int has_pro = (s && r5_pro_any_overlay_active() && parameter[0x2c] && parameter[0x44]);
+    int has_pro = (s && r5_pro_any_overlay_active());
 
     if (!has_pro) {
         if (slot_idx < 12u) r5_ui_destroy_pro_slot(owner, slot_idx);
@@ -180,8 +200,11 @@ void r5_ui_guide_update(void *owner) {
      * their expanded GPU texture & 256-rect Sprite intact. Always clear unused 0..5 when !has_aspect. */
     __atomic_fetch_add(&g_ui_diag_update_cnt, 1u, __ATOMIC_RELEASE);
     r5_ui_native_widget_mode(owner, 2u);
-    r5_ui_rect vp = {(int32_t)get32(parameter, 0x30), (int32_t)get32(parameter, 0x34),
-                     (int32_t)get32(parameter, 0x38), (int32_t)get32(parameter, 0x3c)};
+    int32_t vx = (int32_t)get32(parameter, 0x30), vy = (int32_t)get32(parameter, 0x34);
+    int32_t vw = (int32_t)get32(parameter, 0x38), vh = (int32_t)get32(parameter, 0x3c);
+    r5_ui_rect vp = (parameter[0x44] && vw > 16 && vh > 16 && vx >= 0 && vy >= 0 && vx + vw <= 640 && vy + vh <= 480)
+                  ? (r5_ui_rect){vx, vy, vw, vh}
+                  : (r5_ui_rect){0, 0, 640, 480};
     r5_ui_rect zero = {0, 0, 0, 0};
     if (has_aspect) {
         r5_ui_preview snapshot = {.viewport = vp, .plane_width = 640, .plane_height = 480};

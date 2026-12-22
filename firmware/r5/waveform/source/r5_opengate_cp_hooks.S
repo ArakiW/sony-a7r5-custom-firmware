@@ -43,14 +43,15 @@ r5_og_regmat_hook:
     b.w     r5_og_regmat_load
 
 /* 5. Geometry table hook at 0x008a15ec (B.W, replaces str r4,[r0,#0x18]; pop {r4,r6,r7,pc})
- * Placed AFTER 0x008a15e8 stm.w r6,{r1,r2,r3,ip,lr} so live lr=0x00e9eeb8 is completely untouched. */
+ * Placed AFTER 0x008a15e8 stm.w r6,{r1,r2,r3,ip,lr} so live lr=0x00e9eeb8 is completely untouched.
+ * Ver. 4.23: Passes r0=geom_obj_va into r5_og_on_geom_init so r5_og_cp_set() can dynamically swap [obj+0x18]! */
 .section .text.r5_og_geom_hook,"ax",%progbits
 .balign 4
 .global r5_og_geom_hook
 .thumb_func
 r5_og_geom_hook:
     mov     r4, r0
-    bl      r5_og_get_geom
+    bl      r5_og_on_geom_init
     str     r0, [r4, #0x18]
     mov     r0, r4
     pop     {r4, r6, r7, pc}

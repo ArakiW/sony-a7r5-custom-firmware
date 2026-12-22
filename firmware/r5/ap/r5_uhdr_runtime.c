@@ -510,6 +510,7 @@ static int cb_alive(void *c) {
 }
 
 static flush_fn g_worker_flush;
+static stat_fn  g_worker_stat;
 
 static uint32_t g_hdr_log_drives;
 static char *hex32(char *p, uint32_t x) {
@@ -517,6 +518,7 @@ static char *hex32(char *p, uint32_t x) {
  for (int i = 7; i >= 0; i--) *p++ = d[(x >> (i * 4)) & 15u];
  return p;
 }
+static int stat_size(stat_fn st_fn, const char *path, uint64_t *sz_out);
 static int hdr_log(unsigned drv, flush_fn flush, const char *tag, const char *name,
                    int rc, const uint32_t *v, unsigned n) {
  if (drv < 'A' || drv > 'Z' || !tag || n > 8u) return -1;
@@ -533,7 +535,15 @@ static int hdr_log(unsigned drv, flush_fn flush, const char *tag, const char *na
  *p++ = '\n';
  uint64_t h = 0;
  uint32_t bit = 1u << (drv - 'A');
- uint32_t mode = (g_hdr_log_drives & bit) ? 0x16u : 0x0eu;
+ /* Ver. 4.23: Append across boots so USB MSC reconnect never wipes shooting telemetry;
+  * rotate/truncate only if file grew past 64 KiB on first open of this boot. */
+ uint32_t mode = 0x16u;
+ if (!(g_hdr_log_drives & bit) && g_worker_stat) {
+  uint64_t cur_sz = 0;
+  if (!stat_size(g_worker_stat, path, &cur_sz) && cur_sz >= 65536u) {
+   mode = 0x0eu;
+  }
+ }
  if (r5_native_fsys_open(path, mode, &h)) {
   if (mode == 0x0eu || r5_native_fsys_open(path, 0x0eu, &h)) return -1;
  }
@@ -684,6 +694,7 @@ static void *r5_uhdr_thread_main(void *arg) {
  if (sched) (void)sched(0, 0, &prio);
  if (!clk || !slp || !stf || !alloc_fn || !free_fn) return 0;
  g_worker_flush = fls;
+ g_worker_stat  = stf;
 
  void *finfo = alloc_fn(4096u);
  if (!finfo) return 0;
@@ -787,7 +798,7 @@ static void *r5_uhdr_thread_main(void *arg) {
       LOAD(&g_mode), hwm_dir[s], hwm_file[s], LOAD(&g_badge_cnt),
       r5_stack_fstack_mode(), r5_stack_pxshift_mode()
      };
-     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_418", 0, 0, bv, 6)) {
+     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_423", 0, 0, bv, 6)) {
       boot_logged_mask |= dbit;
      }
     } else if (dbit) {
@@ -800,14 +811,12 @@ static void *r5_uhdr_thread_main(void *arg) {
    }
   }
 
-  /* One-shot Pro UI / Spot diagnostic log to first ready SD card */
-  if (r5_pro_any_overlay_active()) {
-   for (unsigned s = 0; s < 2u; s++) {
-    uint32_t mv = LOAD(&g_media[s]);
-    if ((mv & 0x100u) && hwm_valid[s]) {
-     r5_pro_tick_diag((char)(mv & 255u), pro_log_cb);
-     break;
-    }
+  /* One-shot VIDB/WFM + Pro UI/Spot diagnostic log to first ready SD card (unconditional!) */
+  for (unsigned s = 0; s < 2u; s++) {
+   uint32_t mv = LOAD(&g_media[s]);
+   if ((mv & 0x100u) && hwm_valid[s]) {
+    r5_pro_tick_diag((char)(mv & 255u), pro_log_cb);
+    break;
    }
   }
 

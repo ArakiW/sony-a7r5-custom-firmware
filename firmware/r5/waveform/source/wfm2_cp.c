@@ -778,7 +778,9 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
 }
 
 void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
-    if (*(const volatile uint32_t *)(uintptr_t)OPD_RUN_STATE_VA != 2u || ctrl == 0) {
+    /* Ver. 4.23: 0x002ee810 runs inside SyncOpdController strictly on completed hardware OPD DMA.
+     * Do NOT reject OPD_RUN_STATE_VA != 2u (Movie / VATR / ImagerDriveMode transitions use state 1/3). */
+    if (ctrl == 0) {
         return;
     }
     struct wfm2_cp_state *s = &g_wfm2_cp_state;
@@ -905,10 +907,10 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
     uint32_t do_crop = 0u;
 
     if (exec_mode == CP_EXEC_MODE_MOVIE_EE || exec_mode == CP_EXEC_MODE_MOVIE_REC) {
-        /* Movie / S&Q EE & REC: strictly block GFW+0xcc & ASP1; match 3:2 OG / 2.35:1 Native / 16:9 Stock. */
+        /* Movie / S&Q EE & REC: strictly block GFW+0xcc & ASP1; match 3:2 OG (only when sensor is 3:2!) / 2.35:1 / 16:9. */
         s->last_aspect = 0u;
         uint8_t og_m = __atomic_load_n(&s->og_active, __ATOMIC_ACQUIRE);
-        aspect_id = (og_m == VIDB_OG_ON)
+        aspect_id = (og_m == VIDB_OG_ON && src_aspect == (uint8_t)WFM2_ASPECT_3_2)
             ? (uint8_t)WFM2_ASPECT_3_2
             : ((og_m == VIDB_OG_W235) ? (uint8_t)WFM2_ASPECT_2_39 : (uint8_t)WFM2_ASPECT_16_9);
         do_crop = 1u;
@@ -1114,12 +1116,8 @@ void wfm2_cp_pack_notify(const uint16_t *y_src, uint8_t *pkt_base) {
     struct wfm2_cp_state *s = &g_wfm2_cp_state;
     __atomic_store_n(&s->notify_alive, 120u, __ATOMIC_RELAXED);
 
-    if (*(const volatile uint32_t *)(uintptr_t)OPD_RUN_STATE_VA != 2u) {
-        s->stale_ticks = WFM2_STALE_MAX + 1u;
-        zero_u16(tail, WFM2_NOTIFY_AUX_CAP / 2u);
-        return;
-    }
-
+    /* Ver. 4.23: Rely on pub_seq freshness (stale_ticks > WFM2_STALE_MAX) rather than
+     * OPD_RUN_STATE_VA == 2u, so Movie / VATR / ImagerDriveMode states (1/3) stream smoothly. */
     uint32_t cur_pub = __atomic_load_n(&s->pub_seq, __ATOMIC_ACQUIRE);
     if (cur_pub == 0u) {
         zero_u16(tail, WFM2_NOTIFY_AUX_CAP / 2u);

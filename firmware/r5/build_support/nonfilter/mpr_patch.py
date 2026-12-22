@@ -136,8 +136,8 @@ def patch_mpr(raw, output):
     # Ver. 4.19 Dynamic 3:2 Open Gate & 2.35:1 hooks (6 g_videoParamComb + 2 MP4 heights + 2 CalcCodecLevel + 2 XML sidecar)
     for va, sym, link_b, exp_hex in (
         (0x0ced30, 'mpr_og_comb_x0',       True,  '002845f9'),
-        (0x0d2e38, 'mpr_og_comb_x24',      True,  '182b45f9'),
-        (0x0d3118, 'mpr_og_comb_x24',      True,  '182b45f9'),
+        (0x0d2e38, 'mpr_og_comb_x24_main', True,  '182b45f9'),
+        (0x0d3118, 'mpr_og_comb_x24_sub',  True,  '182b45f9'),
         (0x0d70ec, 'mpr_og_comb_x0',       True,  '002845f9'),
         (0x0d7728, 'mpr_og_comb_x1',       True,  '212845f9'),
         (0x0dc420, 'mpr_og_comb_x25',      True,  '392b45f9'),

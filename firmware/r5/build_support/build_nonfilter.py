@@ -44,7 +44,7 @@ def main():
     mpr = fs.read_inode(fs.walk('/lib/libmpr.so'))
     mp = module('owner_submit465_mpr', HERE / 'nonfilter/mpr_patch.py')
     mp_report = mp.patch_mpr(mpr, out / 'mpr')
-    assert mp_report['sha256'] == '42340c9c078d6155ce575f88303b9bc61a7db66e1a946486c5109b2dd053cb7f'
+    assert mp_report['sha256'] == 'b8aecf9d0475139e96f128d72a847c6248b40506b5141b4dca04a55e0c5f831f'
     inputs = out / 'resource-inputs'
     inputs.mkdir()
     manifest = json.loads((HERE / 'resources/inputs.json').read_text())

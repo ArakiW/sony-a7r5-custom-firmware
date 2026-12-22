@@ -21,6 +21,7 @@
  * When dsq_mode in 1..8 (Anamorphic De-Squeeze): computes exact letterbox/pillarbox fit & ratio natively in
  *   CP FIT_FN (0x1f0e82) + RATIO_FN (0x1f10a0) + dynamic AF rect tables for BOTH Rear LCD and EVF.
  */
+#include <stddef.h>
 #include <stdint.h>
 #include "r5_opengate_cp_data.h"
 #include "r5_vidbst_proto.h"
@@ -58,6 +59,8 @@ struct r5_og_cp_ram {
     uint8_t  geom[300];        /* shadow of 0x00d5840c (24 rows + sentinel) */
     uint8_t  lcd_cur[3][120];  /* dynamic active shadows of 0x00e89794/80c/884 (rows +24/+64/+104) */
     uint32_t pobj_va;          /* captured ImagerDrvParam_IMX451E pobj */
+    uint32_t geom_obj_va;      /* captured 0x008a15a4 geom holder obj (ptr at +0x18) */
+    uint32_t og32_fps_ok;      /* 4.23: 1 when Movie fps in {2,3,4} (24/25/30p); 0 for 50/60/100/120p */
     uint32_t materialized;     /* 1 once shadow tables have been built */
     uint32_t active;           /* 0=Stock 16:9, 1=3:2 OG, 2=2.35:1 Native */
     uint32_t desired;          /* pending desired state if IPC arrived pre-pobj */
@@ -79,10 +82,8 @@ static void og_copy(uint8_t *dst, uint32_t src_va, uint32_t n) {
 }
 
 static void og_put_rect(uint8_t *dst, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    dst[0] = (uint8_t)(x & 0xffu); dst[1] = (uint8_t)(x >> 8);
-    dst[2] = (uint8_t)(y & 0xffu); dst[3] = (uint8_t)(y >> 8);
-    dst[4] = (uint8_t)(w & 0xffu); dst[5] = (uint8_t)(w >> 8);
-    dst[6] = (uint8_t)(h & 0xffu); dst[7] = (uint8_t)(h >> 8);
+    uint16_t *p = (uint16_t *)(void *)dst;
+    p[0] = (uint16_t)x; p[1] = (uint16_t)y; p[2] = (uint16_t)w; p[3] = (uint16_t)h;
 }
 
 static void og_apply_rle(uint8_t *dst, uint32_t cap, const uint8_t *rle) {
@@ -102,8 +103,18 @@ static void og_apply_rle(uint8_t *dst, uint32_t cap, const uint8_t *rle) {
     }
 }
 
+static uint32_t og_effective_act(void) {
+    struct r5_og_cp_ram *r = &g_og_cp_ram;
+    uint32_t act = __atomic_load_n(&r->active, __ATOMIC_ACQUIRE);
+    if (act == VIDB_OG_ON && __atomic_load_n(&r->og32_fps_ok, __ATOMIC_ACQUIRE) == 0u) {
+        return VIDB_OG_OFF;
+    }
+    return act;
+}
+
 /* Compute unified target Movie display aspect ratio (rw:rh) for (act, dsq).
  * Returns 0 when stock 16:9 should pass through untouched; else (rh << 16) | rw. */
+__attribute__((noinline))
 static uint32_t og_target_ratio(uint32_t act, uint32_t dsq) {
     if (dsq == 0u) {
         if (act == VIDB_OG_ON)   return (2u << 16)  | 3u;   /* 3:2 Open Gate */
@@ -111,33 +122,25 @@ static uint32_t og_target_ratio(uint32_t act, uint32_t dsq) {
         return 0u;                                          /* Stock 16:9 */
     }
     if (dsq <= 4u) {
-        static const uint16_t k_h_rw[4] = { 2u, 9u, 12u, 51u };
-        static const uint16_t k_h_rh[4] = { 1u, 4u,  5u, 20u };
-        return ((uint32_t)k_h_rh[dsq - 1u] << 16) | (uint32_t)k_h_rw[dsq - 1u];
+        static const uint32_t k_h[4] = {
+            (1u << 16) | 2u, (4u << 16) | 9u, (5u << 16) | 12u, (20u << 16) | 51u
+        };
+        return k_h[dsq - 1u];
     }
     if (dsq < VIDB_DSQ_COUNT) {
-        uint32_t idx = dsq - 5u;
-        if (act == VIDB_OG_ON) {
-            /* 3:2 vertical de-squeeze: 1.33V=9:8, 1.5V=1:1, 1.6V=15:16, 1.7V=15:17 */
-            static const uint16_t k_v32_rw[4] = { 9u, 1u, 15u, 15u };
-            static const uint16_t k_v32_rh[4] = { 8u, 1u, 16u, 17u };
-            return ((uint32_t)k_v32_rh[idx] << 16) | (uint32_t)k_v32_rw[idx];
-        }
-        if (act == VIDB_OG_W235) {
-            /* 40:17 vertical de-squeeze */
-            static const uint16_t k_vw_rw[4] = { 30u, 80u, 25u, 400u };
-            static const uint16_t k_vw_rh[4] = { 17u, 51u, 17u, 289u };
-            return ((uint32_t)k_vw_rh[idx] << 16) | (uint32_t)k_vw_rw[idx];
-        }
-        /* Stock 16:9 vertical de-squeeze: 1.33V=4:3, 1.5V=32:27, 1.6V=10:9, 1.7V=160:153 */
-        static const uint16_t k_v16_rw[4] = { 4u, 32u, 10u, 160u };
-        static const uint16_t k_v16_rh[4] = { 3u, 27u,  9u, 153u };
-        return ((uint32_t)k_v16_rh[idx] << 16) | (uint32_t)k_v16_rw[idx];
+        static const uint32_t k_v[3][4] = {
+            { (3u << 16) | 4u,   (27u << 16) | 32u,  (9u << 16) | 10u,   (153u << 16) | 160u }, /* 16:9 */
+            { (8u << 16) | 9u,   (1u << 16) | 1u,    (16u << 16) | 15u,  (17u << 16) | 15u   }, /* 3:2 OG */
+            { (17u << 16) | 30u, (51u << 16) | 80u,  (17u << 16) | 25u,  (289u << 16) | 400u }, /* 40:17 */
+        };
+        uint32_t row = (act < 3u) ? act : 0u;
+        return k_v[row][dsq - 5u];
     }
     return 0u;
 }
 
 /* Compute exact normalized 640x480 AF/Tracking rect for content (rw:rh) on panel (pw:ph). */
+__attribute__((noinline))
 static void og_calc_norm_rect(uint32_t rw, uint32_t rh, uint32_t pw, uint32_t ph,
                               uint32_t *ox, uint32_t *oy, uint32_t *ow, uint32_t *oh) {
     uint32_t lhs = rw * ph;
@@ -164,6 +167,7 @@ static void og_calc_norm_rect(uint32_t rw, uint32_t rh, uint32_t pw, uint32_t ph
     }
 }
 
+__attribute__((noinline))
 static void og_rebuild_lcd_rects(uint32_t act, uint32_t dsq) {
     struct r5_og_cp_ram *r = &g_og_cp_ram;
     uint32_t packed = og_target_ratio(act, dsq);
@@ -181,39 +185,42 @@ static void og_rebuild_lcd_rects(uint32_t act, uint32_t dsq) {
     __asm__ volatile ("dsb sy" ::: "memory");
 }
 
+struct og_tbl_desc {
+    uint16_t dst_off;
+    uint16_t size;
+    uint32_t stock_va;
+    const uint8_t *rle;
+};
+
+static const struct og_tbl_desc k_og_tbls[8] = {
+    { (uint16_t)offsetof(struct r5_og_cp_ram, pic0),    sizeof(((struct r5_og_cp_ram *)0)->pic0),    OG_STOCK_PIC0,    k_og_pic_rle },
+    { (uint16_t)offsetof(struct r5_og_cp_ram, pic1),    sizeof(((struct r5_og_cp_ram *)0)->pic1),    OG_STOCK_PIC1,    k_og_pic_rle },
+    { (uint16_t)offsetof(struct r5_og_cp_ram, crop),    sizeof(((struct r5_og_cp_ram *)0)->crop),    OG_STOCK_CROP,    k_og_crop_rle },
+    { (uint16_t)offsetof(struct r5_og_cp_ram, lc),      sizeof(((struct r5_og_cp_ram *)0)->lc),      OG_STOCK_LC,      k_og_lc_rle },
+    { (uint16_t)offsetof(struct r5_og_cp_ram, str0),    sizeof(((struct r5_og_cp_ram *)0)->str0),    OG_STOCK_STR0,    k_og_str0_rle },
+    { (uint16_t)offsetof(struct r5_og_cp_ram, str1),    sizeof(((struct r5_og_cp_ram *)0)->str1),    OG_STOCK_STR1,    k_og_str1_rle },
+    { (uint16_t)offsetof(struct r5_og_cp_ram, readout), sizeof(((struct r5_og_cp_ram *)0)->readout), OG_STOCK_READOUT, k_og_readout_rle },
+    { (uint16_t)offsetof(struct r5_og_cp_ram, geom),    sizeof(((struct r5_og_cp_ram *)0)->geom),    OG_STOCK_GEOM,    k_og_geom_rle },
+};
+
+__attribute__((noinline))
 static void og_materialize_once(void) {
     struct r5_og_cp_ram *r = &g_og_cp_ram;
     if (r->materialized != 0u) {
         return;
     }
-    og_copy(r->pic0, OG_STOCK_PIC0, sizeof(r->pic0));
-    og_apply_rle(r->pic0, sizeof(r->pic0), k_og_pic_rle);
-
-    og_copy(r->pic1, OG_STOCK_PIC1, sizeof(r->pic1));
-    og_apply_rle(r->pic1, sizeof(r->pic1), k_og_pic_rle);
-
-    og_copy(r->geom, OG_STOCK_GEOM, sizeof(r->geom));
-    og_apply_rle(r->geom, sizeof(r->geom), k_og_geom_rle);
-
-    og_copy(r->crop, OG_STOCK_CROP, sizeof(r->crop));
-    og_apply_rle(r->crop, sizeof(r->crop), k_og_crop_rle);
-
-    og_copy(r->lc, OG_STOCK_LC, sizeof(r->lc));
-    og_apply_rle(r->lc, sizeof(r->lc), k_og_lc_rle);
-
-    og_copy(r->str0, OG_STOCK_STR0, sizeof(r->str0));
-    og_apply_rle(r->str0, sizeof(r->str0), k_og_str0_rle);
-
-    og_copy(r->str1, OG_STOCK_STR1, sizeof(r->str1));
-    og_apply_rle(r->str1, sizeof(r->str1), k_og_str1_rle);
-
-    og_copy(r->readout, OG_STOCK_READOUT, sizeof(r->readout));
-    og_apply_rle(r->readout, sizeof(r->readout), k_og_readout_rle);
+    uint8_t *base = (uint8_t *)r;
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        uint8_t *dst = base + k_og_tbls[i].dst_off;
+        og_copy(dst, k_og_tbls[i].stock_va, k_og_tbls[i].size);
+        og_apply_rle(dst, k_og_tbls[i].size, k_og_tbls[i].rle);
+    }
 
     static const uint32_t k_lcd_bases[3] = { OG_STOCK_LCD0, OG_STOCK_LCD1, OG_STOCK_LCD2 };
     for (uint32_t k = 0u; k < 3u; ++k) {
         og_copy(r->lcd_cur[k], k_lcd_bases[k], 120u);
     }
+    __atomic_store_n(&r->og32_fps_ok, 1u, __ATOMIC_RELEASE);
     og_rebuild_lcd_rects(r->active, r->dsq_mode);
     __asm__ volatile ("dsb sy" ::: "memory");
     r->materialized = 1u;
@@ -256,32 +263,33 @@ void r5_og_cp_set(uint32_t mode) {
 
     uint32_t pobj_va = r->pobj_va;
     if (pobj_va != 0u) {
-        volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)pobj_va;
-        if (og32 != 0u) {
-            p[0x14u / 4u] = (uint32_t)(uintptr_t)r->crop;
-            p[0x20u / 4u] = (uint32_t)(uintptr_t)r->lc;
-            p[0x34u / 4u] = (uint32_t)(uintptr_t)r->str0;
-            p[0x38u / 4u] = (uint32_t)(uintptr_t)r->str1;
-            p[0x44u / 4u] = (uint32_t)(uintptr_t)r->readout;
-        } else {
-            p[0x14u / 4u] = OG_STOCK_CROP;
-            p[0x20u / 4u] = OG_STOCK_LC;
-            p[0x34u / 4u] = OG_STOCK_STR0;
-            p[0x38u / 4u] = OG_STOCK_STR1;
-            p[0x44u / 4u] = OG_STOCK_READOUT;
+        static const uint8_t k_pobj_offs[5] = { 0x14u, 0x20u, 0x34u, 0x38u, 0x44u };
+        uint32_t r_base = (uint32_t)(uintptr_t)r;
+        for (uint32_t i = 0u; i < 5u; ++i) {
+            const struct og_tbl_desc *t = &k_og_tbls[2u + i];
+            *(volatile uint32_t *)(uintptr_t)(pobj_va + k_pobj_offs[i]) =
+                og32 ? (r_base + t->dst_off) : t->stock_va;
         }
         og_patch_stored_records(pobj_va, og32);
     } else {
         og_patch_stored_records_base(OG_STOCK_RECS_BASE, og32);
     }
 
+    if (r->geom_obj_va != 0u) {
+        *(volatile uint32_t *)(uintptr_t)(r->geom_obj_va + 0x18u) =
+            og32 ? (uint32_t)(uintptr_t)r->geom : OG_STOCK_GEOM;
+    }
+
+    /* Ver. 4.23: Keep OG_OUTSZ_RAM_VA at stock 3840x2160; 0x004b5940 (r5_og_get_outsz) is the sole
+     * reader and strictly whitelists 24/25/30p for 2560 so 50p/60p can never receive 2560 height. */
     volatile uint32_t *outsz = (volatile uint32_t *)(uintptr_t)OG_OUTSZ_RAM_VA;
     uint32_t cur_out = *outsz;
-    if (cur_out == OG_OUTSZ_STOCK || cur_out == OG_OUTSZ_2560 || cur_out == OG_OUTSZ_1632) {
-        *outsz = (m == VIDB_OG_ON) ? OG_OUTSZ_2560
-               : ((m == VIDB_OG_W235) ? OG_OUTSZ_1632 : OG_OUTSZ_STOCK);
+    if (cur_out == OG_OUTSZ_2560 || cur_out == OG_OUTSZ_1632) {
+        *outsz = OG_OUTSZ_STOCK;
     }
-    og_rebuild_lcd_rects(m, __atomic_load_n(&r->dsq_mode, __ATOMIC_ACQUIRE));
+    uint32_t eff_m = (m == VIDB_OG_ON && __atomic_load_n(&r->og32_fps_ok, __ATOMIC_ACQUIRE) == 0u)
+                   ? VIDB_OG_OFF : m;
+    og_rebuild_lcd_rects(eff_m, __atomic_load_n(&r->dsq_mode, __ATOMIC_ACQUIRE));
     __asm__ volatile ("dsb sy" ::: "memory");
     __atomic_store_n(&r->active, m, __ATOMIC_RELEASE);
 }
@@ -335,7 +343,12 @@ uint32_t r5_og_get_pic1(void) {
         : OG_STOCK_PIC1;
 }
 
-uint32_t r5_og_get_geom(void) {
+/* Hook at 0x008a15ec (boot-time geom ctor): capture obj_va so r5_og_cp_set() can dynamically
+ * swap [obj_va + 0x18] between r->geom (3:2 OG) and OG_STOCK_GEOM after AP IPC arrives! */
+uint32_t r5_og_on_geom_init(uint32_t obj_va) {
+    if (obj_va >= 0x01000000u && obj_va < 0xF0000000u) {
+        g_og_cp_ram.geom_obj_va = obj_va;
+    }
     return (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) == VIDB_OG_ON &&
             g_og_cp_ram.materialized != 0u)
         ? (uint32_t)(uintptr_t)g_og_cp_ram.geom
@@ -347,7 +360,7 @@ uint32_t r5_og_get_lcd(uint32_t idx) {
     if (idx >= 3u) {
         return OG_STOCK_LCD0;
     }
-    uint32_t act = __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE);
+    uint32_t act = og_effective_act();
     uint32_t dsq = __atomic_load_n(&g_og_cp_ram.dsq_mode, __ATOMIC_ACQUIRE);
     if (g_og_cp_ram.materialized != 0u && og_target_ratio(act, dsq) != 0u) {
         uint32_t em = *(const volatile uint32_t *)(uintptr_t)OG_EXEC_MODE_VA;
@@ -374,19 +387,38 @@ void r5_og_regmat_load(uint32_t unused_r0, uint32_t mode_idx) {
     } while (reg_va != 0u);
 
     if (col == 11u && __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) == VIDB_OG_ON) {
-        *(volatile uint8_t *)(uintptr_t)0x01184BA4u = 0x05u;
-        *(volatile uint8_t *)(uintptr_t)0x01184BA8u = 0x49u;
-        *(volatile uint8_t *)(uintptr_t)0x01184BB0u = 0x3bu;
-        *(volatile uint8_t *)(uintptr_t)0x01184BB4u = 0x06u;
-        *(volatile uint8_t *)(uintptr_t)0x01184BC8u = 0x00u;
-        *(volatile uint8_t *)(uintptr_t)0x01184BD0u = 0x21u;
+        volatile uint8_t *reg = (volatile uint8_t *)(uintptr_t)0x01184BA0u;
+        reg[0x04u] = 0x05u;
+        reg[0x08u] = 0x49u;
+        reg[0x10u] = 0x3bu;
+        reg[0x14u] = 0x06u;
+        reg[0x28u] = 0x00u;
+        reg[0x30u] = 0x21u;
     }
 }
 
-/* Hook at 0x004b5940 (replaces ldr.w r0, [r0, #0x88] with r0=0x01915b30, r6=fmt_state) */
+/* Hook at 0x004b5940 (replaces ldr.w r0, [r0, #0x88] with r0=0x01915b30, r6=fmt_state).
+ * Ver. 4.23: STRICT 24/25/30p whitelist (fps in {2,3,4} matching Sony 0x004a056a).
+ * 50p/60p (fps 0/1) and 100p/120p (fps 5/6) safely auto-fallback to stock 3840x2160 & 16:9 preview! */
 uint32_t r5_og_get_outsz(uint32_t base_r0, uint32_t fmt_r6) {
     uint32_t val = *(const volatile uint32_t *)(uintptr_t)(base_r0 + 0x88u);
-    uint32_t act = __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE);
+    uint32_t fps_ok = 0u;
+    if (fmt_r6 >= 0x01000000u && fmt_r6 < 0xF0000000u) {
+        uint32_t fps = *(const volatile uint32_t *)(uintptr_t)(fmt_r6 + 0x70u);
+        if (fps >= 2u && fps <= 4u) {
+            fps_ok = 1u;
+        }
+    }
+    struct r5_og_cp_ram *r = &g_og_cp_ram;
+    uint32_t prev_ok = __atomic_load_n(&r->og32_fps_ok, __ATOMIC_ACQUIRE);
+    if (fps_ok != prev_ok) {
+        __atomic_store_n(&r->og32_fps_ok, fps_ok, __ATOMIC_RELEASE);
+        if (r->materialized != 0u && __atomic_load_n(&r->active, __ATOMIC_ACQUIRE) == VIDB_OG_ON) {
+            og_rebuild_lcd_rects(fps_ok ? VIDB_OG_ON : VIDB_OG_OFF,
+                                 __atomic_load_n(&r->dsq_mode, __ATOMIC_ACQUIRE));
+        }
+    }
+    uint32_t act = __atomic_load_n(&r->active, __ATOMIC_ACQUIRE);
     if (act == VIDB_OG_OFF) {
         return val;
     }
@@ -396,14 +428,7 @@ uint32_t r5_og_get_outsz(uint32_t base_r0, uint32_t fmt_r6) {
     if (act == VIDB_OG_W235) {
         return OG_OUTSZ_1632; /* 3840x1632 supported at 24/25/30/50/60p (FF & S35) */
     }
-    /* Guard 50p/60p (fps enum 5 or 6 at [r6 + 0x70]) from ever receiving 2560 height */
-    if (fmt_r6 >= 0x01000000u && fmt_r6 < 0xF0000000u) {
-        uint32_t fps = *(const volatile uint32_t *)(uintptr_t)(fmt_r6 + 0x70u);
-        if (fps == 5u || fps == 6u) {
-            return OG_OUTSZ_STOCK;
-        }
-    }
-    return OG_OUTSZ_2560;
+    return fps_ok ? OG_OUTSZ_2560 : OG_OUTSZ_STOCK;
 }
 
 /* Unified FIT_FN hook at 0x001f0e82 (content_aspect == 2 / Movie 16:9 path).
@@ -414,7 +439,7 @@ uint32_t r5_og_lcdfill_filter(uint32_t stock_val, uint32_t panel_code) {
     if (em != 2u && em != 3u) {
         return stock_val;
     }
-    uint32_t act = __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE);
+    uint32_t act = og_effective_act();
     uint32_t dsq = __atomic_load_n(&g_og_cp_ram.dsq_mode, __ATOMIC_ACQUIRE);
     uint32_t packed = og_target_ratio(act, dsq);
     if (packed == 0u) {
@@ -445,7 +470,7 @@ uint32_t r5_og_vdf_get_ratio(void) {
     if (em != 2u && em != 3u) {
         return 0u;
     }
-    uint32_t act = __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE);
+    uint32_t act = og_effective_act();
     uint32_t dsq = __atomic_load_n(&g_og_cp_ram.dsq_mode, __ATOMIC_ACQUIRE);
     return og_target_ratio(act, dsq);
 }
@@ -495,7 +520,7 @@ void r5_vidb_cp_set(uint32_t flags, uint32_t raw_bit, uint32_t burst, uint32_t o
         r5_og_cp_set(og);
     } else if (dsq_changed != 0u) {
         og_materialize_once();
-        og_rebuild_lcd_rects(__atomic_load_n(&r->active, __ATOMIC_ACQUIRE), dsq);
+        og_rebuild_lcd_rects(og_effective_act(), dsq);
     }
 }
 
