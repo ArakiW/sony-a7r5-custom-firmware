@@ -5,11 +5,12 @@
 #include <stdint.h>
 
 /* ============================================================================
- * Ver. 4.15 3-Page (36-Slot) Swipe Fn Menu (r5_fn_pages):
+ * Ver. 4.16 3-Page (36-Slot) Swipe Fn Menu (r5_fn_pages):
  *  - Page 1 (idx 0, slots  1..12): Stock Sony NVRAM (100% untouched; always default on cold boot)
  *  - Page 2 (idx 1, slots 13..24): eMMC FN3CFG.BIN v2, pre-populated with all 12 custom features
  *  - Page 3 (idx 2, slots 25..36): eMMC FN3CFG.BIN v2, pre-populated with 12 verified native Fn slots
  *  - Flip via Touch Swipe Left/Right inside SCREEN_FN or Fn菜单设置, OR Trash/C4 (0x02030001)
+ *  - Native "Fn 1/3..3/3" footer indicator on SCREEN_FN widget [25] (preserves Movie "REC")
  *  - Fully editable inside native 设置 -> 操作自定义 -> Fn 菜单设置 (Page 1 -> NVRAM, Page 2/3 -> eMMC)
  * ============================================================================ */
 
@@ -19,6 +20,7 @@
 #define R5_FN_CFG_VER    2u
 #define R5_FN_CFG_SIZE   224u
 #define R5_FN_SWIPE_MIN_DX 72
+#define R5_FN_PAGE_BADGE_RES_BASE 0x02ff4860u /* +0..+2: "Fn 1/3", "Fn 2/3", "Fn 3/3" */
 
 /* Touch gesture state machine (pure, host-testable) */
 enum r5_fn_touch_kind {
@@ -68,6 +70,7 @@ void r5_fn_service(void);
 uint32_t *r5_fn_still_slots(void);
 uint32_t *r5_fn_movie_slots(void);
 void *r5_fn_setting_commit(uint8_t *slot_desc, const uint32_t *new_mid_ptr);
+void r5_fn_page_badge_produce(void *ctx, uint8_t *param, void *changed, const void *snap);
 
 void r5_fn_screen_dtor(void *self);
 void r5_fn_screen_del_dtor(void *self);

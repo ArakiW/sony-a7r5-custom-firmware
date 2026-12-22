@@ -124,6 +124,7 @@ def main():
     for va in FN_STILL_SITES:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol='r5_fn_still_slots',before=branch(va,0x28b1134,True).hex())
     for va in FN_MOVIE_SITES:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol='r5_fn_movie_slots',before=branch(va,0x28b115c,True).hex())
     assert 0x21e4b24 not in patches;patches[0x21e4b24]=dict(va=0x21e4b24,kind='BL',symbol='r5_fn_setting_commit',before=branch(0x21e4b24,0x21e40f0,True).hex())
+    assert 0x1da5e90 not in patches;patches[0x1da5e90]=dict(va=0x1da5e90,kind='BL',symbol='r5_fn_page_badge_produce',before=branch(0x1da5e90,0x23dd818,True).hex())
     for va,symbol,orig in FN_TOUCH_HOOKS:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol=symbol,before=branch(va,orig,True).hex())
     for row in patches.values():
         va=row['va'];after=branch(va,symbols[row['symbol']],row['kind']=='BL')if row['kind']in ['B','BL']else bytes.fromhex(row['after']);edit(off(va),after,bytes.fromhex(row['before']),row.get('reason',row.get('symbol','')))

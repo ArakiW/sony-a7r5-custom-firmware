@@ -240,7 +240,7 @@ static void menu_init(void) {
     put32_d(d, 0x18, 0x20000001u);
     put32_d(d, 0x1c, 0x20000001u);
     put32_d(d, 0x20, 0x2edu);
-    put32_d(d, 0x24, 0x4cfu);
+    put32_d(d, 0x24, 0x0d4u);
     put32_d(d, 0x54, R5_LENSWB_ROW_COUNT);
     putptr_d(d, 0x58, g_rows);
     put32_d(d, 0x60, 0x02002290u);

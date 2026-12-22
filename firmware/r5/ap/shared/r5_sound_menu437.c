@@ -59,7 +59,7 @@ static void table(unsigned char *d,unsigned char rows[][0x80],struct pair *pairs
  put32(d,0,title);put32(d,4,~0u);put32(d,8,~0u);
  put32(d,0x0c,help);put32(d,0x10,~0u);
  put32(d,0x18,0x20000001u);put32(d,0x1c,0x20000001u);
- put32(d,0x20,0x2edu);put32(d,0x24,0x4cfu);
+ put32(d,0x20,0x2edu);put32(d,0x24,0x0d4u);
  put32(d,0x54,total);putptr(d,0x58,rows);
  put32(d,0x60,0x020048ebu);put32(d,0x64,0x39fcu);
  putptr(d,0x70,(const void *)yes);putptr(d,0x78,get);

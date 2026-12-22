@@ -128,6 +128,9 @@ AP_MENU_STRID_PATCHES = (
     (0x0586da28, 0x0587da28, 'desc_0446_mode_flags_hi', '00000100', '00000000'),
     # 4.14：为 0x0443（波形图显示）补充有效的 Fn 静态图标资源 (0x02002290)
     (0x05839858, 0x05849858, 'desc_0443_fn_icon', 'ffffffff', '90220002'),
+    # 4.16：将 0x0443（波形图显示）的 Fn 弹出屏 (+0x24) 由 0x4cf（缺省回落至 Layer-1 主菜单子屏 0x2ed）
+    # 改为索尼原生 Fn Layer-0 弹出列表 0x0d4（scr7036_0009），消除从 SCREEN_FN 点击触发层冲突重启
+    (0x0583981c, 0x0584981c, 'desc_0443_fn_screen', 'cf040000', 'd4000000'),
 )
 
 # 互换 Group 0x3a[12] (0x0505f840) 与 Group 0x3b[1] (0x0505fa18) 的描述符指针及其 .rela.dyn addend

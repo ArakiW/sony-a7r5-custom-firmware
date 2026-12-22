@@ -9,6 +9,7 @@ int main(void) {
     uint32_t still_p[2][12], movie_p[2][12];
     r5_fn_default_pages(still_p, movie_p);
     assert(R5_FN_CFG_VER == 2u);
+    assert(R5_FN_PAGE_BADGE_RES_BASE == 0x02ff4860u);
     assert(still_p[0][0] == 0x635u && still_p[0][7] == 0x430u && still_p[0][8] == 0x641u && still_p[0][11] == 0x639u);
     assert(still_p[1][0] == 0x021u && still_p[1][1] == 0x0aeu && still_p[1][11] == 0x18cu);
     assert(movie_p[1][0] == 0x022u && movie_p[1][1] == 0x0aeu && movie_p[1][11] == 0x427u);

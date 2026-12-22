@@ -4,7 +4,6 @@
  * Compiled with FP enabled; outer wrappers preserve GPR/SIMD/NZCV/FPCR/FPSR state. */
 #include "ui_preview.h"
 #include "r5_pro_tools.h"
-#include "r5_fn_pages.h"
 #include <stddef.h>
 
 struct vector { float x, y; };
@@ -311,9 +310,8 @@ void r5_ui_draw_pro_overlays(void *owner, unsigned slot_idx, const r5_ui_rect *v
         update_mexp_gpu_ghost(owner, gs, &mexp, vp, dir, flip);
     }
 
-    /* Phase 1 Rangefinder + Phase 2 Spot Meter + Phase 3 ME 1/2 Pill + 4.14 Fn Page Pill on child_7 */
-    int fn_active = r5_fn_screen_active();
-    int want_vec = (rf.scale_milli != 0u) || (spot.mode != 0u) || (mexp.has_shot1 != 0u) || (fn_active != 0);
+    /* Phase 1 Rangefinder + Phase 2 Spot Meter + Phase 3 ME 1/2 Pill on child_7 */
+    int want_vec = (rf.scale_milli != 0u) || (spot.mode != 0u) || (mexp.has_shot1 != 0u);
     void *c7 = guide_child(owner, 7u);
     if (!c7) return;
     if (!want_vec && !gs->vec_active) return;
@@ -421,25 +419,6 @@ void r5_ui_draw_pro_overlays(void *owner, unsigned slot_idx, const r5_ui_rect *v
         emit_rect(&rc, tx - 5, ty - 5, pw, ph, c_pill);
         emit_rect(&rc, tx - 5, ty - 5, pw, 1, c_amber);
         draw_text_5x7(&rc, tx, ty, sc, "ME 1/2", c_amber);
-    }
-
-    /* Layer D: 4.14 3-Page Swipe Fn Active Page Pill ("FN 1/3", "FN 2/3", "FN 3/3") */
-    if (fn_active) {
-        unsigned pg = r5_fn_active_page();
-        const char *label = (pg == 1u) ? "FN 2/3" : (pg == 2u) ? "FN 3/3" : "FN 1/3";
-        uint32_t c_fn[4];
-        if (pg == 1u)      r5_ui_native_color_construct(c_fn, 100, 235, 255, 250);
-        else if (pg == 2u) r5_ui_native_color_construct(c_fn, 135, 255, 165, 250);
-        else               r5_ui_native_color_construct(c_fn, 255, 215,  90, 250);
-        int32_t sc = 2;
-        int32_t pw = 6 * 6 * sc + 14;
-        int32_t ph = 7 * sc + 10;
-        int32_t tx = vp->x + (vp->width - pw) / 2 + 5;
-        int32_t ty = vp->y + 42;
-        emit_rect(&rc, tx - 5, ty - 5, pw, ph, c_pill);
-        emit_rect(&rc, tx - 5, ty - 5, pw, 2, c_fn);
-        emit_rect(&rc, tx - 5, ty - 5 + ph - 1, pw, 1, c_fn);
-        draw_text_5x7(&rc, tx + 2, ty, sc, label, c_fn);
     }
 
     /* Hide remaining unused rects in the 256-rect Sprite */

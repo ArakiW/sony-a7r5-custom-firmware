@@ -36,6 +36,18 @@ def bars(selected, direction=0, mapping=0, route=0, fmt=0, viewport=(0,26,640,42
             result=[(y,640-x-w,h,w) for x,y,w,h in result]
     return result
 
+def clip_fn_bars(rects, direction):
+    max_y = 420 if direction == 0 else 580
+    out = []
+    for x, y, w, h in rects:
+        if w <= 0 or h <= 0 or y >= max_y:
+            out.append((0, 0, 0, 0))
+        else:
+            if y + h > max_y:
+                h = max_y - y
+            out.append((x, y, w, h))
+    return out
+
 def register(m, config, layer=3, flags=1, table_index=1):
     page=m.layout['pages'][config]
     m.invoke(0x182ad30, VIEW, layer, 0, ARENA, 0x400000, 0, 0, 0)
@@ -149,6 +161,7 @@ def page_masks(m):
                             m.write(m.addr('r5_aspect_selection'),0)
                         m.invoke('r5_ui_page_draw',PRESENTER,page)
                         rects=m.sprite_rects();expected=bars(selected,direction,mapping,route,fmt)
+                        if page in (1,2): expected=clip_fn_bars(expected,direction)
                         require(m.u.mem_read(WIDGET+0x41,1)==b'\2','Actual Image not shown')
                         require(m.local_position(WIDGET)==(0,0),'Actual Image position not reset')
                         for i,r in enumerate(rects):

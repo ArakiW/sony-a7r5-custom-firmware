@@ -7,7 +7,7 @@ the Fn completed direction/route fields directly for positive cases.
 from pathlib import Path
 import argparse,json,struct,traceback
 from replay_ui_support import (UIReplay,require,sha,WIDGET,VIEW,PARAMETERS,PRESENTER)
-from replay_ui import bars
+from replay_ui import bars, clip_fn_bars
 
 class Fn(UIReplay):
     def hook(self,u,address,size,data):
@@ -46,7 +46,7 @@ def verify(m):
                     for selected in range(4,8):
                         m.write(m.addr('r5_aspect_selection'),0x108|selected)
                         m.invoke('r5_ui_page_draw',PRESENTER,page['page'])
-                        rects=m.sprite_rects();expected=bars(selected,direction,mapping,route,fmt,(8,26,624,416))
+                        rects=m.sprite_rects();expected=clip_fn_bars(bars(selected,direction,mapping,route,fmt,(8,26,624,416)),direction)
                         require(m.u.mem_read(WIDGET+0x41,1)==b'\2','Native completed Fn did not draw')
                         require([tuple(r['rectangle']) for r in rects[:2]]==expected,'Native completed Fn geometry mismatch')
                         require(all(r['rgba']=='000000ff' for r in rects[:2]),'Native completed Fn opacity mismatch')

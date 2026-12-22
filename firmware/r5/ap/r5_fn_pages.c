@@ -1,4 +1,4 @@
-/* Ver. 4.15 3-Page (36-Slot) Swipe Fn Menu for Sony ILCE-7RM5 (4.00).
+/* Ver. 4.16 3-Page (36-Slot) Swipe Fn Menu for Sony ILCE-7RM5 (4.00).
  * Page 1 (slots 1..12) stays 100% in native Sony NVRAM; Pages 2 & 3 (slots 13..36)
  * persist atomically in eMMC FN3CFG.BIN v2 without touching NVRAM serializers.
  * All Page 2/3 entries store Sony Fn Slot Values (verified against 0x4a20348/0x4a20850
@@ -35,6 +35,7 @@ extern uint32_t r5_fn_native_map_ev_lo(uint32_t);
 extern uint64_t r5_fn_native_post_mouse_move(void *, uint32_t, int32_t, int32_t, const void *);
 extern uint64_t r5_fn_native_post_mouse_press(void *, uint32_t, uint32_t, const void *);
 extern uint64_t r5_fn_native_post_mouse_release(void *, uint32_t, uint32_t, const void *);
+extern void r5_fn_native_rec_badge_produce(void *, uint8_t *, void *, const void *);
 extern void r5_ui_native_request_present_draw(void);
 #endif
 
@@ -296,6 +297,12 @@ uint32_t r5_fn_ui_revision(void) {
 }
 
 const char *r5_fn_menu_text(unsigned id) {
+    if (id >= R5_FN_PAGE_BADGE_RES_BASE && id < R5_FN_PAGE_BADGE_RES_BASE + R5_FN_PAGE_COUNT) {
+        unsigned p = id - R5_FN_PAGE_BADGE_RES_BASE;
+        if (p == 0u) return "Fn 1/3";
+        if (p == 1u) return "Fn 2/3";
+        return "Fn 3/3";
+    }
     if (id == FN_SETTING_TITLE_RES && LOAD(&g_fn_setting_screen) != 0) {
         unsigned p = r5_fn_active_page();
         if (p == 0u) return "Fn 菜单设置 [1/3]";
@@ -303,6 +310,21 @@ const char *r5_fn_menu_text(unsigned id) {
         return "Fn 菜单设置 [3/3]";
     }
     return 0;
+}
+
+/* Native SCREEN_FN footer widget [25] producer hook (0x1da5e90 -> 0x23dd818).
+ * Displays crisp native-font "Fn 1/3" / "Fn 2/3" / "Fn 3/3" in the empty bottom-left
+ * footer slot (Landscape 8,434,138x40 / Portrait 336,98,138x38), while preserving
+ * Sony's red Movie "REC" indicator (0x0200a001) whenever recording is active. */
+void r5_fn_page_badge_produce(void *ctx, uint8_t *param, void *changed, const void *snap) {
+    r5_fn_native_rec_badge_produce(ctx, param, changed, snap);
+    if (!param) return;
+    uint32_t cur_res = *(const uint32_t *)(const void *)(param + 0x30u);
+    if (cur_res == 0x0200a001u) return;
+    uint32_t pg = r5_fn_active_page();
+    *(uint32_t *)(void *)(param + 0x30u) = R5_FN_PAGE_BADGE_RES_BASE + pg;
+    *(uint32_t *)(void *)(param + 0x48u) = 0x0207a014u;
+    param[0x2cu] = 1u;
 }
 
 static void fn_flip_page_ui(int delta) {
