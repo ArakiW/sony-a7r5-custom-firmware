@@ -92,14 +92,23 @@ CP_MLUT_INPLACE_STUBS = (
     (0x00b730d6, 'r5_mlut_user_lut', '80b56f4684b01b680021'),
     (0x00b730fc, 'r5_mlut_off', '80b56f4684b00368'),
 )
-# Ver. 4.28 in-place CP unlocks:
+# Ver. 4.28/4.29 in-place CP unlocks:
 #  1) Third-party E-mount lens model-ID filter bypass (4B at cp_Mount_IsModelIdFiltered 0x00a6bce2):
 #     disables all 12 model_id>=0xC000 protocol/info/cmd-mask filters while still honoring lens advertised bitmap.
 #  2) Electronic-Shutter-only 1/16000 s (0x1E00, incl. 1/10000 & 1/12800):
-#     8 CP TvMax/Program-Line/P-knee sites strictly isolated from Mechanical/EFCS (hard-locked <= 0x1D00 = 1/8000 s).
+#     Works with real A7R V factory NAND where [0x01964f80+4] == 0x0000 (leaving [0x01964f80+4]=0 intact so A1-only
+#     shutter/curtain paths stay stock). Enables [ctx+0xd2e]=1 strictly when ShutterType==Electronic(2) or SilentMode==On(1),
+#     while Mechanical(1)/EFCS/Auto(0) remain 100% hard-locked <= 0x1D00 (1/8000 s).
 CP_V428_INPLACE_PATCHES = (
     # (va, before_hex, after_hex, tag)
     (0x00a6bce2, '4ef2b150', '00207047', 'lens_unfiltered_is_model_id_filtered'),
+    # Ver. 4.29 Gates A..D: bypass real A7R V factory [0x01964f80+4]==0x0000 lockouts strictly for Elec/Silent shutter
+    (0x00888c62, '44f68070c0f29610808880b3d5f8bc0418b102282bd1',
+                 'd5f8bc04022806d0d5f8b404012802d02de000bf00bf', 'eshut_16000_gate_a_is_eshut_active'),
+    (0x00309c90, '18bfa88818bf0028', '00bf00bf00bf00bf', 'eshut_16000_gate_b_master_skip_zero4'),
+    (0x003069c8, '44f68071c0f29611898839b1', '99f82e1d002909d016e000bf', 'eshut_16000_gate_c_array_clamp'),
+    (0x00307160, '44f68070c0f29610808890b11a98', '1a9890f82e0d002813d000f0ccb8', 'eshut_16000_gate_d_max_clamp'),
+    # Ver. 4.28 Electronic-Shutter-only TvMax / Program-Line / Self-Clamping P-Knee 0x1D00 -> 0x1E00
     (0x00309cd4, '0cd0', '00bf', 'eshut_16000_master_tvmax_1a'),
     (0x00309cda, '09d1', '00bf', 'eshut_16000_master_tvmax_1b'),
     (0x0088837a, '44f68070c0f296108388', '4ff4f05300bf00bf00bf', 'eshut_16000_tvmax_helper_1'),
