@@ -14,6 +14,17 @@ wfm2_val_081b:
     ret
 .size wfm2_val_081b, . - wfm2_val_081b
 
+/* 1b. Always-available inhibit callback for desc_0443 (+0xa8) so Waveform Display
+ *     is never blocked in Movie, S&Q, or Still modes. */
+.section .text.wfm2_ret_zero, "ax", %progbits
+.balign 4
+.global wfm2_ret_zero
+.type wfm2_ret_zero, %function
+wfm2_ret_zero:
+    mov     w0, #0
+    ret
+.size wfm2_ret_zero, . - wfm2_ret_zero
+
 /* 2. Hook at 0x01885b38 (BL): ux::gfxeng::TextSprite::setString(uint32_t string_id)
  *    x0 = TextSprite*, w1 = uint32_t string_id.
  *    Intercepts exclusive mkey=0x443 IDs 0x0204e599..0x0204e59c (idx 0..3) and

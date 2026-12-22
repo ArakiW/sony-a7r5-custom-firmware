@@ -169,7 +169,9 @@ r5_burst_interval_hook:
     pop     {r4, pc}
     .ltorg
 
-/* 11. 4.19 Native 2.35:1 CalcRC pre-hook at 0x004b631e (BL, replaces bl #0x00b07a26; r0=INP, r1=PRM, r2=OUTB, r3=AUX) */
+/* 11. 4.21 Native 2.35:1 CalcRC_core pre-hook (hooked at ALL 3 bl #0x00b074a0 sites:
+ *     0x00b07a84 Recording, 0x00b07b42 LiveView GetCutOutParam, 0x00b07bee Aux).
+ *     Preserves r0..r3 AND exact stack layout ([sp+0]=OUTB, [sp+4]=AUX) into CalcRC_core (0x00b074a1). */
 .section .text.r5_og_calcrc_hook,"ax",%progbits
 .balign 4
 .global r5_og_calcrc_hook
@@ -178,26 +180,41 @@ r5_og_calcrc_hook:
     push    {r0-r3, r4, lr}
     bl      r5_og_calcrc_prepare
     pop     {r0-r3, r4, lr}
-    ldr     r12, =0x00b07a27
+    ldr     r12, =0x00b074a1
     bx      r12
     .ltorg
 
-/* 12. 4.19 Native 2.35:1 VDF aspect ratio hook at 0x001f10a0 (B.W, replaces mov.w lr,#9; returns to 0x001f10b9) */
+/* 12. 4.21 Unified VDF aspect ratio hook at 0x001f10a0 (B.W, replaces mov.w lr,#9; returns to 0x001f10b9).
+ *     Handles 3:2 Open Gate (lcdfill_a7r5_v2), 2.35:1 Native (40:17), and all 9 De-Squeeze modes. */
 .section .text.r5_og_vdf_ratio_hook,"ax",%progbits
 .balign 4
 .global r5_og_vdf_ratio_hook
 .thumb_func
 r5_og_vdf_ratio_hook:
     push    {r1-r3, r12}
-    bl      r5_og_vdf_is_w235
-    cmp     r0, #0
+    bl      r5_og_vdf_get_ratio
     pop     {r1-r3, r12}
+    cmp     r0, #0
     beq     1f
-    mov.w   lr, #17
-    movs    r0, #40
+    lsr.w   lr, r0, #16
+    uxth    r0, r0
     ldr     pc, =0x001f10b9
 1:
     mov.w   lr, #9
     movs    r0, #16
     ldr     pc, =0x001f10b9
     .ltorg
+
+/* 13. 4.21 Post-init_table_records hook at 0x0096053c (B.W, replaces ldr r8,[sp],#4; r5=pobj).
+ *     Re-applies 3:2 Open Gate stored record overrides right after Sony populates recs_base (0x024d506c). */
+.section .text.r5_og_table_init_hook,"ax",%progbits
+.balign 4
+.global r5_og_table_init_hook
+.thumb_func
+r5_og_table_init_hook:
+    push    {r0-r3, r4, lr}
+    mov     r0, r5
+    bl      r5_og_on_table_init
+    pop     {r0-r3, r4, lr}
+    ldr     r8, [sp], #4
+    pop     {r4, r5, r6, r7, pc}

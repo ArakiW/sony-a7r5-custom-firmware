@@ -4,7 +4,7 @@
 #include "r5_dcal_proto.h"
 #include "r5_vidbst_proto.h"
 
-extern void r5_vidb_cp_set(uint32_t flags, uint32_t raw_bit, uint32_t burst, uint32_t og);
+extern void r5_vidb_cp_set(uint32_t flags, uint32_t raw_bit, uint32_t burst, uint32_t og_dsq);
 
 #define OPD_RUN_STATE_VA            0x0192b6b4u /* 2 == OPD active running state */
 #define OPD_SCALE_B2C_VA            0x01f13a1eu /* uint16_t readout-mode scale_b2c (nominal 113) */
@@ -681,7 +681,7 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
             if ((p[3] & VIDB_F_OPENGATE) != 0u && p[18] < VIDB_OG_COUNT) {
                 __atomic_store_n(&g_wfm2_cp_state.og_active, p[18], __ATOMIC_RELEASE);
             }
-            r5_vidb_cp_set(p[3], p[16], p[17], p[18]);
+            r5_vidb_cp_set(p[3], p[16], p[17], (uint32_t)p[18] | ((uint32_t)p[19] << 8));
         }
         return 1u;
     }

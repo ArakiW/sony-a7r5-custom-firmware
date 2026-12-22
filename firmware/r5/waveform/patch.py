@@ -33,6 +33,9 @@ AP_VAL_081B_STOCK_TARGET = 0x02905250
 AP_VAL_081D_FILE_OFF = 0x05553340
 AP_VAL_081D_VA = 0x05563340
 AP_VAL_081D_STOCK_TARGET = 0x02905250
+AP_BLK_0443_FILE_OFF = 0x058398a0
+AP_BLK_0443_VA = 0x058498a0
+AP_BLK_0443_STOCK_TARGET = 0x01c0eee4
 
 CP_BASE = 0x00108000
 CP_RX_START = 0x01af9000
@@ -90,9 +93,12 @@ CP_V418_VENEER_HOOKS = (
     (0x00128560, 0x00bef4ac, 'r5_og_lcd0_hook', False, 'c0f2e802', True),
     (0x00128e30, 0x00bef4b4, 'r5_og_lcd1_hook', False, 'c0f2e802', True),
     (0x00129952, 0x00bef4bc, 'r5_og_lcd2_hook', False, 'c0f2e802', True),
-    # Native 2.35:1 Widescreen CP (RX2) — uses clean slots freed by FL3 Gamma slot-6 relocation to SOUND+0xdc0
-    (0x004b631e, 0x00befdc0, 'r5_og_calcrc_hook', True, '51f282f3', True),
+    # Ver. 4.21 Native 2.35:1 (all 3 CalcRC_core BL sites: Rec/LV/Aux) + Unified VDF Ratio + Post-table-init OG hook
+    (0x00b07a84, 0x00befdc0, 'r5_og_calcrc_hook', True, 'fff70cfd', True),
     (0x001f10a0, 0x00befdc8, 'r5_og_vdf_ratio_hook', False, '4ff0090e', True),
+    (0x00b07b42, 0x00befdd0, 'r5_og_calcrc_hook', True, 'fff7adfc', True),
+    (0x00b07bee, 0x00befdd8, 'r5_og_calcrc_hook', True, 'fff757fc', True),
+    (0x0096053c, 0x00befde0, 'r5_og_table_init_hook', False, '5df8048b', True),
 )
 # 5 stubbed ddl_VfxSetMlut* functions (38B each): in-place ldr.w pc (with 2B nop where addr%4==2)
 CP_MLUT_INPLACE_STUBS = (
@@ -132,6 +138,7 @@ NATIVE_AP = {
 
 AP_REQUIRED_SYMBOLS = (
     'wfm2_val_081b',
+    'wfm2_ret_zero',
     'wfm2_text_hook',
     'wfm2_lcd_hist_disp_hook',
     'wfm2_evf_hist_disp_hook',
@@ -145,6 +152,9 @@ AP_MENU_PROD16_PATCHES = (
     (0x05839844, 0x05849844, 'desc_0443_prod16', '0000', '0100'),
     (0x03f5aae4, 0x03f5aae4, 'row0_On_prod16', '0000', '0100'),
     (0x03f5ab64, 0x03f5ab64, 'row1_Off_prod16', '0000', '0100'),
+    # 4.21：清除 0x0443（波形图显示）On/Off 行的原厂抑制槽 0xad4/0xad5 -> 0x1086，确保视频/静态/Fn 全模式永不静默拦截
+    (0x03f5aaf4, 0x03f5aaf4, 'row0_On_inhibit', 'd40a', '8610'),
+    (0x03f5ab74, 0x03f5ab74, 'row1_Off_inhibit', 'd50a', '8610'),
     (0x0586da44, 0x0587da44, 'desc_0446_prod16', '0000', '0100'),
     (0x03fa37e4, 0x03fa37e4, 'row0_0446_On_prod16', '0000', '0100'),
     (0x03fa3864, 0x03fa3864, 'row1_0446_Off_prod16', '0000', '0100'),
@@ -407,6 +417,13 @@ def patch_ap(current, stock, assembly):
     if current[rela_081d_addend_off:rela_081d_addend_off + 8] != struct.pack('<q', AP_VAL_081D_STOCK_TARGET):
         raise ValueError(f'波形图 V2 AP 0x081d .rela.dyn addend 字节不符：{rela_081d_addend_off:#x}')
 
+    blk_0443_before = struct.pack('<Q', AP_BLK_0443_STOCK_TARGET)
+    if current[AP_BLK_0443_FILE_OFF:AP_BLK_0443_FILE_OFF + 8] != blk_0443_before:
+        raise ValueError(f'波形图 V2 AP 0x0443 禁用回调指针前像不符：{AP_BLK_0443_FILE_OFF:#x}')
+    rela_blk_0443_off = _find_rela_offset(elf, AP_BLK_0443_VA, AP_BLK_0443_STOCK_TARGET)
+    if current[rela_blk_0443_off:rela_blk_0443_off + 8] != struct.pack('<q', AP_BLK_0443_STOCK_TARGET):
+        raise ValueError(f'波形图 V2 AP 0x0443 .rela.dyn addend 字节不符：{rela_blk_0443_off:#x}')
+
     group_ptr_swap_changes = []
     for file_off, va, old_ptr, new_ptr, label in AP_MENU_GROUP_PTR_SWAPS:
         if current[file_off:file_off + 8] != struct.pack('<Q', old_ptr):
@@ -466,6 +483,7 @@ def patch_ap(current, stock, assembly):
     candidate.extend(bytes(rw_file - len(candidate)))
 
     val_after = struct.pack('<Q', symbols['wfm2_val_081b'])
+    blk_0443_after = struct.pack('<Q', symbols['wfm2_ret_zero'])
     changes = [
         *(
             (file_off, bytes.fromhex(before_hex), bytes.fromhex(after_hex), label)
@@ -480,6 +498,8 @@ def patch_ap(current, stock, assembly):
         (rela_addend_off, struct.pack('<q', AP_VAL_081B_STOCK_TARGET), val_after, 'val_081b_rela'),
         (AP_VAL_081D_FILE_OFF, val_081d_before, val_after, 'val_081d_fn'),
         (rela_081d_addend_off, struct.pack('<q', AP_VAL_081D_STOCK_TARGET), val_after, 'val_081d_rela'),
+        (AP_BLK_0443_FILE_OFF, blk_0443_before, blk_0443_after, 'blk_0443_fn'),
+        (rela_blk_0443_off, struct.pack('<q', AP_BLK_0443_STOCK_TARGET), blk_0443_after, 'blk_0443_rela'),
         *group_ptr_swap_changes,
         (AP_TEXT_HOOK_VA, text_before, aarch64_branch(AP_TEXT_HOOK_VA, symbols['wfm2_text_hook'], link=True), 'text_hook'),
         *(
@@ -743,7 +763,7 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
             (0x00bef1c8, 0x00bef1f8, '屏幕校色 VPH 跳板槽'),
             (0x00bef208, 0x00bef218, '4.18 OpenGate 跳板槽 B'),
             (0x00bef4ac, 0x00bef4c4, '4.18 OpenGate 跳板槽 C'),
-            (0x00befdc0, 0x00befdd0, '4.19 2.35:1 跳板槽 D')):
+            (0x00befdc0, 0x00befde8, '4.21 2.35:1/OpenGate 跳板槽 D')):
         if current[start - CP_BASE:end - CP_BASE] != bytes(end - start):
             raise ValueError(f'波形图 V2 CP {label}已被占用：{start:#x}..{end:#x}')
 

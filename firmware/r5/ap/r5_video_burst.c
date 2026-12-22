@@ -194,14 +194,12 @@ uint32_t r5_vidbst_rawbit_mode(void)   { uint32_t v = LOAD(&g_rawbit_mode); retu
 uint32_t r5_vidbst_burst_enabled(void) { return LOAD(&g_burst_boost) ? 1u : 0u; }
 uint32_t r5_vidbst_dsq_mode(void)      { uint32_t v = LOAD(&g_dsq_mode); return v < VIDB_DSQ_COUNT ? v : 0u; }
 
-/* ---------------- Native op-0x147 De-Squeeze Entry (from r5_dsq_opt_hook.S) ---------------- */
+/* ---------------- Native op-0x147 De-Squeeze Entry (from r5_dsq_opt_hook.S) ----------------
+ * Ver. 4.21: 3:2 Open Gate, 2.35:1 Native, and all 9 Anamorphic De-Squeeze modes are rendered
+ * natively in CP FIT_FN (0x1f0e82) + RATIO_FN (0x1f10a0) + AF rect tables (0xe89794/80c/884)
+ * for BOTH Rear LCD and EVF. Keep op-0x147 rows automatic (row[1]=1) to avoid double-squeezing. */
 void r5_dsq_hook_c(uint8_t *buf) {
-    uint32_t sel = LOAD(&g_dsq_mode);
-    uint32_t og = r5_vidbst_og_enabled();
-    if (sel >= VIDB_DSQ_COUNT || (sel == 0u && og != VIDB_OG_ON)) return;
-    uint32_t *m = r5_dsq_native_sysmode();
-    if (!m || *m != 3u) return; /* Movie mode only */
-    (void)r5_dsq_rewrite_packet(buf, sel, og);
+    (void)buf;
 }
 
 /* ---------------- AP -> MPR Runtime Open Gate / 2.35:1 Flag Sync ---------------- */
@@ -332,6 +330,7 @@ static int dsq_commit(unsigned raw) {
     if (n >= R5_DSQ_ROW_COUNT) return -1;
     STORE(&g_dsq_mode, n);
     STORE(&g_cfg_dirty, 1u);
+    STORE(&g_sync_dirty, 1u);
     __atomic_fetch_add(&g_dsq_rev, 1u, __ATOMIC_RELEASE);
     return 0;
 }
@@ -494,7 +493,7 @@ const char *r5_vidbst_menu_text(unsigned id) {
     default: break;
     }
     if (id == R5_DSQ_HELP_RESOURCE)
-        return "电影模式LCD变形反挤压监看(自动适配16:9及3:2 Open Gate)；选择后按DISP或切一次回放刷新画面";
+        return "视频档位LCD与EVF实时变形反挤压监看(自动适配16:9/3:2片门全开/2.35:1)；退出菜单即生效";
 
     return 0;
 }
@@ -582,6 +581,7 @@ static void send_vidb_cp(void) {
     pkt[16] = (uint8_t)r5_vidbst_rawbit_mode();
     pkt[17] = (uint8_t)r5_vidbst_burst_enabled();
     pkt[18] = (uint8_t)r5_vidbst_og_enabled();
+    pkt[19] = (uint8_t)r5_vidbst_dsq_mode();
     v_put32(pkt + 12u, fnv1a_skip(pkt, VIDB_SET_CFG_LEN, 12u));
     if (r5_native_ap_send(0, pkt, VIDB_SET_CFG_LEN) != 0) {
         STORE(&g_sync_dirty, 1u);

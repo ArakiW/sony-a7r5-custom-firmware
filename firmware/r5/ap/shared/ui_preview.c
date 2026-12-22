@@ -69,9 +69,11 @@ static unsigned guide_model(void *presenter, unsigned row, unsigned page) {
     unsigned allowed = page ? r5_ui_original_guide_model_1(presenter, row) :
                               r5_ui_original_guide_model_0(presenter, row);
     uint32_t selected = r5_aspect_token();
+    int has_asp = (r5_ui_selection_id(selected) != 0u);
     int pro_on = r5_pro_any_overlay_active();
-    if (allowed || row != (page ? 3u : 4u) || (!r5_ui_selection_id(selected) && !pro_on) ||
-        get32(presenter, page ? 0x478c0 : 0x4ff14) != 16) return allowed;
+    if (allowed || row != (page ? 3u : 4u) || (!has_asp && !pro_on)) return allowed;
+    uint32_t col = get32(presenter, page ? 0x478c0 : 0x4ff14);
+    if (col != 16u && (!pro_on || col >= 20u)) return allowed;
     unsigned char *parameters = getptr(presenter, page ? 0x1e0 : 0x270);
     if (!parameters || get32(parameters, row * 16) != 61) return allowed;
     unsigned char *parameter = getptr(parameters, row * 16 + 8);
@@ -101,7 +103,8 @@ void r5_ui_guide_produce(void *context, void *parameter, void *changed, const vo
     uint32_t disp_mode = get32(snapshot, 0x24d8);
     int has_aspect = (r5_ui_selection_id(selected) != 0u) &&
                      disp_mode == 2u && get32(snapshot, 0x24b0) == 0u;
-    int has_pro = r5_pro_any_overlay_active() && (disp_mode == 2u || disp_mode == 4u);
+    int has_pro = r5_pro_any_overlay_active() &&
+                  (disp_mode == 2u || disp_mode == 3u || disp_mode == 4u);
     if (!s || (!has_aspect && !has_pro)) {
         r5_ui_native_guide_producer(context, parameter, changed, snapshot); return;
     }

@@ -15,7 +15,8 @@
 #define VIDB_F_RAW_BIT        (1u << 0)   /* Apply raw_bit_mode (0..2) */
 #define VIDB_F_BURST_BOOST    (1u << 1)   /* Apply elec_burst_boost (0..1) */
 #define VIDB_F_OPENGATE       (1u << 2)   /* Apply og_enable (0..2) */
-#define VIDB_F_ALL            0x07u
+#define VIDB_F_DSQ            (1u << 3)   /* Apply dsq_mode (0..8) */
+#define VIDB_F_ALL            0x0fu
 
 /* RAW Bit-Depth Mode (0x0643) */
 #define VIDB_RAWBIT_AUTO      0u          /* Stock automatic 14-bit / 12-bit */
