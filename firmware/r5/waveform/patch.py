@@ -92,6 +92,28 @@ CP_MLUT_INPLACE_STUBS = (
     (0x00b730d6, 'r5_mlut_user_lut', '80b56f4684b01b680021'),
     (0x00b730fc, 'r5_mlut_off', '80b56f4684b00368'),
 )
+# Ver. 4.28 in-place CP unlocks:
+#  1) Third-party E-mount lens model-ID filter bypass (4B at cp_Mount_IsModelIdFiltered 0x00a6bce2):
+#     disables all 12 model_id>=0xC000 protocol/info/cmd-mask filters while still honoring lens advertised bitmap.
+#  2) Electronic-Shutter-only 1/16000 s (0x1E00, incl. 1/10000 & 1/12800):
+#     8 CP TvMax/Program-Line/P-knee sites strictly isolated from Mechanical/EFCS (hard-locked <= 0x1D00 = 1/8000 s).
+CP_V428_INPLACE_PATCHES = (
+    # (va, before_hex, after_hex, tag)
+    (0x00a6bce2, '4ef2b150', '00207047', 'lens_unfiltered_is_model_id_filtered'),
+    (0x00309cd4, '0cd0', '00bf', 'eshut_16000_master_tvmax_1a'),
+    (0x00309cda, '09d1', '00bf', 'eshut_16000_master_tvmax_1b'),
+    (0x0088837a, '44f68070c0f296108388', '4ff4f05300bf00bf00bf', 'eshut_16000_tvmax_helper_1'),
+    (0x008883ac, '44f68070c0f296108388', '4ff4f05300bf00bf00bf', 'eshut_16000_tvmax_helper_2'),
+    (0x0031918a, '44f68070c0f296108688', '4ff4f05600bf00bf00bf', 'eshut_16000_tvmax_fallback'),
+    (0x008503bc, '4ff4e855', '4ff4f055', 'eshut_16000_prog_line_1'),
+    (0x008508b2, '4ff4e855', '4ff4f055', 'eshut_16000_prog_line_2'),
+    (0x00850dca, 'b6f5e85f', 'b6f5f05f', 'eshut_16000_p_knee_1a'),
+    (0x00850dd0, 'b0f5e85f', 'b0f5f05f', 'eshut_16000_p_knee_1b'),
+    (0x00850dd8, '4ff4e856', '4ff4f056', 'eshut_16000_p_knee_1c'),
+    (0x003109ce, 'b5f5e85f', 'b5f5f05f', 'eshut_16000_p_knee_2a'),
+    (0x003109d8, 'b0f5e85f', 'b0f5f05f', 'eshut_16000_p_knee_2b'),
+    (0x003109e0, '4ff4e855', '4ff4f055', 'eshut_16000_p_knee_2c'),
+)
 
 AP_SOURCES = ('wfm2_ap_hooks.S', 'wfm2_ap.c')
 CP_SOURCES = ('wfm2_cp_hooks.S', 'wfm2_cp.c', 'r5_vfx_mlut_hooks.S', 'r5_vfx_mlut.c')
@@ -775,6 +797,10 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         raw_b = bytes.fromhex(before)
         if current[stub_va - CP_BASE:stub_va - CP_BASE + len(raw_b)] != raw_b:
             raise ValueError(f'4.18 MLUT 原地替换前像不符：{stub_va:#x}')
+    for pva, before, _after, ptag in CP_V428_INPLACE_PATCHES:
+        raw_b = bytes.fromhex(before)
+        if current[pva - CP_BASE:pva - CP_BASE + len(raw_b)] != raw_b:
+            raise ValueError(f'4.28 CP 原地补丁前像不符 ({ptag})：{pva:#x}')
 
     # Compile RX2 (Dynamic Open Gate CP) first so RX1 (wfm2_cp) can bind directly to r5_og_cp_set
     og_code, og_symbols, og_commands = compile_cp(
@@ -871,6 +897,9 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         raw_b = bytes.fromhex(before)
         assert len(tramp) == len(raw_b), f'MLUT stub tramp len mismatch @ {stub_va:#x}'
         put(stub_va, raw_b, tramp)
+    # 4.28 Third-party E-mount lens unfiltered (4B) & Electronic-Shutter-only 1/16000 s (0x1E00)
+    for pva, before, after, _ptag in CP_V428_INPLACE_PATCHES:
+        put(pva, bytes.fromhex(before), bytes.fromhex(after))
 
     reverse = bytearray(candidate)
     for row in reversed(patches):
