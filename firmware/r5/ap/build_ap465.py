@@ -117,7 +117,7 @@ def main():
     for name,site,before in STARTUP_HOOKS:patches[site]=dict(va=site,kind='B',symbol='r5_stage411_'+name+'_hook',before=before)
     for va in CREATE:patches[va]=dict(va=va,kind='BL',symbol='r5_ui_create_hook',before='00013fd6')
     for i,va in enumerate(DRAW):patches[va]=dict(va=va,kind='BL',symbol='r5_ui_page_hook_'+str(i),before='40003fd6')
-    for va,symbol,before in [(0x2146224,'r5_ui_guide_model_0','003c4191'),(0x2156e70,'r5_ui_guide_model_1','001c4191'),(0x182e138,'r5_ui_guide_update','fd7bbea9'),(0x182e1ac,'r5_ui_guide_destroy','fd7bbea9'),(0x240de2c,'r5_ui_guide_show',struct.pack('<I',0x35000000|(((0x240db10-0x240de2c)//4)&0x7ffff)<<5).hex())]:patches[va]=dict(va=va,kind='B',symbol=symbol,before=before)
+    for va,symbol,before in [(0x2146224,'r5_ui_guide_model_0','003c4191'),(0x2156e70,'r5_ui_guide_model_1','001c4191'),(0x214604c,'r5_ui_guide_shootmode_0','00fc4091'),(0x2156cac,'r5_ui_guide_shootmode_1','00dc4091'),(0x182e138,'r5_ui_guide_update','fd7bbea9'),(0x182e1ac,'r5_ui_guide_destroy','fd7bbea9'),(0x240de2c,'r5_ui_guide_show',struct.pack('<I',0x35000000|(((0x240db10-0x240de2c)//4)&0x7ffff)<<5).hex())]:patches[va]=dict(va=va,kind='B',symbol=symbol,before=before)
     for va in [0x1d9bb74,0x1e17b1c]:patches[va]=dict(va=va,kind='BL',symbol='r5_ui_guide_produce',before=branch(va,0x240dae0,True).hex())
     patches[0x18021b4]=dict(va=0x18021b4,kind='BL',symbol='r5_ui_gui_tick',before=branch(0x18021b4,0x3694678,True).hex())
     for va,symbol,bl,before in PLAYBACK:assert va not in patches;patches[va]=dict(va=va,kind='BL'if bl else'B',symbol=symbol,before=before)

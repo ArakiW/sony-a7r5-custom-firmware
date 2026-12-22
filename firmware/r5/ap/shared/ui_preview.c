@@ -11,6 +11,8 @@ extern void r5_ui_original_guide_update(void *);
 extern void r5_ui_original_guide_destroy(void *);
 extern unsigned r5_ui_original_guide_model_0(void *, unsigned);
 extern unsigned r5_ui_original_guide_model_1(void *, unsigned);
+extern unsigned r5_ui_original_guide_shootmode_0(void *, unsigned);
+extern unsigned r5_ui_original_guide_shootmode_1(void *, unsigned);
 extern void r5_ui_native_guide_rect(void *, unsigned, unsigned, const r5_ui_rect *, unsigned);
 extern void r5_ui_native_widget_mode(void *, unsigned);
 extern void r5_ui_native_model_lock(void *);
@@ -28,6 +30,7 @@ static uint32_t g_pro_gui_was_active;
 static uint32_t g_ui_diag_produce_cnt;
 static uint32_t g_ui_diag_update_cnt;
 static uint32_t g_ui_diag_tick_fires;
+static uint32_t g_ui_diag_last_disp;
 
 void r5_ui_gui_tick(void) {
     r5_ui_native_gui_tick_orig();
@@ -52,7 +55,7 @@ void r5_ui_get_diag(uint32_t out[6]) {
     out[2] = draw[0];
     out[3] = __atomic_load_n(&g_ui_diag_tick_fires, __ATOMIC_ACQUIRE);
     out[4] = draw[1];
-    out[5] = draw[2];
+    out[5] = draw[2] ? draw[2] : __atomic_load_n(&g_ui_diag_last_disp, __ATOMIC_ACQUIRE);
 }
 static uint32_t get32(const void *p, unsigned off) { return *(const uint32_t *)((const unsigned char *)p + off); }
 static void put32(void *p, unsigned off, uint32_t value) { *(uint32_t *)((unsigned char *)p + off) = value; }
@@ -61,6 +64,20 @@ static struct r5_ui_guide_slot *guide(void *p) {
     for (unsigned i = 0; i < 12; ++i) if (r5_ui_guides[i].parameter == p) return &r5_ui_guides[i];
     return 0;
 }
+
+/* Gate 1 (shooting mode Still vs Movie/S&Q) for shoot585 LCD (row 4) and shoot442 EVF (row 3).
+ * Native table disables AspectGuideDisplay in all Movie/S&Q modes (bytes 4..12 = 0); allow it
+ * strictly when Pro Tools live overlays (Spot Meter / Rangefinder / MEXP) are enabled. */
+static unsigned guide_shootmode(void *presenter, unsigned row, unsigned page) {
+    unsigned allowed = page ? r5_ui_original_guide_shootmode_1(presenter, row) :
+                              r5_ui_original_guide_shootmode_0(presenter, row);
+    if (!allowed && row == (page ? 3u : 4u) && r5_pro_any_overlay_active()) {
+        return 1u;
+    }
+    return allowed;
+}
+unsigned r5_ui_guide_shootmode_0(void *presenter, unsigned row) { return guide_shootmode(presenter, row, 0); }
+unsigned r5_ui_guide_shootmode_1(void *presenter, unsigned row) { return guide_shootmode(presenter, row, 1); }
 
 /* R5 product2 -> internal23 -> feature3 -> column16. Adapt only the static
  * model gate and only the completed private Guide. Original exposure/display/
@@ -73,7 +90,7 @@ static unsigned guide_model(void *presenter, unsigned row, unsigned page) {
     int pro_on = r5_pro_any_overlay_active();
     if (allowed || row != (page ? 3u : 4u) || (!has_asp && !pro_on)) return allowed;
     uint32_t col = get32(presenter, page ? 0x478c0 : 0x4ff14);
-    if (col != 16u && (!pro_on || col >= 20u)) return allowed;
+    if (col != 16u) return allowed;
     unsigned char *parameters = getptr(presenter, page ? 0x1e0 : 0x270);
     if (!parameters || get32(parameters, row * 16) != 61) return allowed;
     unsigned char *parameter = getptr(parameters, row * 16 + 8);
@@ -101,10 +118,14 @@ void r5_ui_guide_produce(void *context, void *parameter, void *changed, const vo
     uint32_t selected = r5_aspect_token(), generation = s ? s->generation : 0;
     if (s) s->token = 0;
     uint32_t disp_mode = get32(snapshot, 0x24d8);
+    uint32_t snap_vw = get32(snapshot, 0x2540);
+    uint32_t snap_vh = get32(snapshot, 0x2560);
+    __atomic_store_n(&g_ui_diag_last_disp,
+                     ((disp_mode & 0xffu) << 24) | ((snap_vw & 0xfffu) << 12) | (snap_vh & 0xfffu),
+                     __ATOMIC_RELEASE);
     int has_aspect = (r5_ui_selection_id(selected) != 0u) &&
                      disp_mode == 2u && get32(snapshot, 0x24b0) == 0u;
-    int has_pro = r5_pro_any_overlay_active() &&
-                  (disp_mode == 2u || disp_mode == 3u || disp_mode == 4u);
+    int has_pro = r5_pro_any_overlay_active() && (disp_mode != 0u);
     if (!s || (!has_aspect && !has_pro)) {
         r5_ui_native_guide_producer(context, parameter, changed, snapshot); return;
     }

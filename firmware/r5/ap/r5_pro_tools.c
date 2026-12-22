@@ -30,6 +30,7 @@ extern const unsigned char r5_native_row_template[0x80];
 extern void r5_native_menu_insert(void *, const void *, const void *);
 extern void r5_native_row_insert(void *, const void *, const void *);
 extern void r5_ui_get_diag(uint32_t out[6]);
+extern const volatile uint32_t r5_pro_native_081b_val;
 #endif
 
 #define LOAD(p)      __atomic_load_n((p), __ATOMIC_ACQUIRE)
@@ -206,6 +207,9 @@ static uint32_t g_spot_rx_cnt;
 static uint32_t g_spot_diag_logged;
 static uint32_t g_ui_diag_logged;
 static uint32_t g_ui_diag_ticks;
+static uint32_t g_vidb_diag_logged;
+static uint32_t g_vidb_diag_ticks;
+static uint32_t g_cp_wfm_diag;
 static uint16_t g_spot_raw_c[4];
 static uint16_t g_spot_raw_wb[3];
 static uint8_t  g_spot_raw_ire;
@@ -552,8 +556,7 @@ int r5_pro_mexp_copy_tex(uint16_t *dst_pixels, uint32_t *out_seq) {
 }
 
 /* ---------------- CP <-> AP 0xE7 Spot Meter IPC ---------------- */
-void r5_pro_spot_poll(void) {
- if (!LOAD(&g_spot_mode) || !r5_session_current()) return;
+static void send_spot_query_pkt(void) {
  void *msg = 0;
  if (r5_osal_alloc(CP_QUEUE_ID, &msg, LWB_QUERY_LEN, 0u) != 0 || !msg) return;
  r5_osal_set_src(msg, AP_SRC_ID);
@@ -571,6 +574,11 @@ void r5_pro_spot_poll(void) {
  }
 }
 
+void r5_pro_spot_poll(void) {
+ if (!LOAD(&g_spot_mode) || !r5_session_current()) return;
+ send_spot_query_pkt();
+}
+
 int r5_pro_inbound(const uint8_t *p, uint32_t source) {
  if (!p || source != CP_QUEUE_ID) return 0;
  uint32_t n = r5_osal_msg_size(p);
@@ -584,6 +592,7 @@ int r5_pro_inbound(const uint8_t *p, uint32_t source) {
  uint16_t c[4], wb[3];
  for (unsigned i = 0; i < 4u; i++) c[i] = p_get16(p + 18u + i * 2u);
  for (unsigned i = 0; i < 3u; i++) wb[i] = p_get16(p + 26u + i * 2u);
+ STORE(&g_cp_wfm_diag, p_get32(p + 32u));
 
  uint8_t mode = (uint8_t)LOAD(&g_spot_mode);
  uint8_t phase = (uint8_t)LOAD(&g_spot_phase);
@@ -714,6 +723,25 @@ static void check_spot_cfg_and_diag(char drv, r5_pro_log_fn log_fn) {
 void r5_pro_tick_diag(char drv, r5_pro_log_fn log_fn) {
  if (!log_fn || !drv) return;
  log_spot_diag_once(drv, log_fn);
+ if (!LOAD(&g_vidb_diag_logged)) {
+  uint32_t t = ++g_vidb_diag_ticks;
+  if (t == 8u && LOAD(&g_spot_rx_cnt) == 0u && r5_session_current()) {
+   send_spot_query_pkt();
+  }
+  if (t >= 14u) {
+   uint32_t dv[8] = {
+    r5_vidbst_og_enabled(), r5_vidbst_rawbit_mode(),
+    r5_vidbst_burst_enabled(), r5_vidbst_dsq_mode(),
+    __atomic_load_n(&r5_pro_native_081b_val, __ATOMIC_RELAXED),
+    LOAD(&g_cp_wfm_diag),
+    ((uint32_t)g_spot_raw_flg << 8) | g_spot_raw_ire,
+    LOAD(&g_spot_rx_cnt)
+   };
+   if (!log_fn((unsigned)drv, "VIDB_WFM_DIAG", 0, 0, dv, 8)) {
+    STORE(&g_vidb_diag_logged, 1u);
+   }
+  }
+ }
  if (!LOAD(&g_ui_diag_logged) && r5_pro_any_overlay_active()) {
   if (++g_ui_diag_ticks >= 10u) {
    uint32_t ui[6];

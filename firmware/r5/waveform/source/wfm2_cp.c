@@ -28,7 +28,7 @@ extern void r5_vidb_cp_set(uint32_t flags, uint32_t raw_bit, uint32_t burst, uin
 #define WFM_ASPECT_DESC_VA          0x00bef218u /* 8B read-only descriptor */
 #define WFM_ASPECT_DESC_MAGIC_V2    0x32505341u /* 'ASP2': 4.74 native seq@+0 (0x1a39498), sel@+8 (0x1a394a0) */
 
-#define WFM2_STALE_MAX              6u          /* Max consecutive notify ticks without new OPD frame */
+#define WFM2_STALE_MAX              30u         /* Max consecutive notify ticks without new OPD frame (~0.5-1s for 24/25p & slow shutter) */
 
 struct dcal_cp_lcd_state {
     uint32_t active;                     /* 1 when LCD calibration active; 0 = factory passthrough */
@@ -75,8 +75,10 @@ struct wfm2_cp_state {
     uint16_t spot_wb[3];                 /* Active CP wb_blk Q12 gains (r,g,b; 0x1000=1.0) */
     uint8_t  spot_ire;                   /* Center 2x2 calibrated IRE (0..100) */
     uint8_t  spot_flags;                 /* bit0=smap_valid, bit1=4cmap_valid, bit2=wb_valid */
-    uint8_t  og_active;                  /* 4.18: 0=Stock 16:9, 1=Open Gate 3:2 (for WFM2 aspect) */
-    uint8_t  vidb_pad[3];
+    uint8_t  og_active;                  /* 4.18: 0=Stock 16:9, 1=Open Gate 3:2, 2=2.35:1 Native */
+    uint8_t  notify_alive;               /* 4.22: set to 120 in pack_notify; prevents transient VFX_HIST_CONT==0 blanking */
+    uint8_t  last_opd_x;                 /* 4.22 diag: last OPD smap x_size */
+    uint8_t  last_opd_y;                 /* 4.22 diag: last OPD smap y_size */
     struct wfm2_wire_frame slots[2] __attribute__((aligned(4)));
     struct dcal_cp_lcd_state dcal __attribute__((aligned(4)));
     uint32_t dsi_pkt[0x258u / 4u] __attribute__((aligned(8)));
@@ -138,7 +140,7 @@ static inline uintptr_t opd_sa_to_va(uint32_t sa_lo, uint32_t sa_hi, uint32_t by
     return (uintptr_t)va;
 }
 
-static inline uint32_t smap_to_ire(uint32_t raw, uint32_t scale) {
+static __attribute__((noinline)) uint32_t smap_to_ire(uint32_t raw, uint32_t scale) {
     if (raw <= OPD_BLACK_FLOOR) {
         return 0u;
     }
@@ -216,6 +218,12 @@ static uint32_t read_active_custom_aspect(struct wfm2_cp_state *s) {
     return aspect;
 }
 
+static __attribute__((noinline)) void copy_u8(uint8_t *dst, const uint8_t *src, uint32_t n) {
+    for (uint32_t i = 0u; i < n; ++i) {
+        dst[i] = src[i];
+    }
+}
+
 static void zero_u16(uint8_t *dst, uint32_t count_u16) {
     volatile uint16_t *p = (volatile uint16_t *)dst;
     for (uint32_t i = 0u; i < count_u16; ++i) {
@@ -233,7 +241,7 @@ static void lwb_put32(uint8_t *p, uint32_t v) {
     p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
 }
 
-static uint32_t lwb_fnv(const uint8_t *p, uint32_t n, uint32_t skip_chk) {
+static __attribute__((noinline)) uint32_t lwb_fnv(const uint8_t *p, uint32_t n, uint32_t skip_chk) {
     uint32_t h = 2166136261u;
     for (uint32_t i = 0u; i < n; ++i) {
         uint8_t b = (skip_chk != 0u && i >= 12u && i < 16u) ? 0u : p[i];
@@ -264,7 +272,7 @@ static int lwb_send_pkt(uint8_t op, uint8_t flags, uint32_t field8,
     lwb_put32(q + 4u, LWB_MAGIC);
     lwb_put32(q + 8u, field8);
     lwb_put32(q + 12u, 0u);
-    for (uint32_t i = 0u; i < body_len; ++i) q[16u + i] = body[i];
+    copy_u8(q + 16u, body, body_len);
     lwb_put32(q + 12u, lwb_fnv(q, total, 1u));
     if (((fn_send_t)(uintptr_t)0x0053bb55u)(WFM2_IPC_AP_SRC, q) != 0) {
         (void)((fn_free_t)(uintptr_t)0x0053c31du)(WFM2_IPC_AP_SRC, q);
@@ -280,17 +288,17 @@ static int lwb_send_notify(uint8_t has_lens, uint32_t lens_crc, const uint8_t na
 static int lwb_send_spot_reply(void) {
     struct wfm2_cp_state *s = &g_wfm2_cp_state;
     uint8_t body[20];
-    for (uint32_t i = 0u; i < 20u; ++i) body[i] = 0u;
+    zero_u16(body, 10u);
     uint8_t flg = 0u;
     uint32_t pub = 0u;
-    if (*(const volatile uint32_t *)(uintptr_t)OPD_RUN_STATE_VA == 2u) {
+    uint32_t opd_st = *(const volatile uint32_t *)(uintptr_t)OPD_RUN_STATE_VA;
+    if (opd_st == 2u) {
         for (uint32_t a = 0u; a < 3u; ++a) {
             uint32_t sq1 = __atomic_load_n(&s->spot_seq, __ATOMIC_ACQUIRE);
             if ((sq1 & 1u) != 0u || sq1 == 0u) continue;
             body[0] = s->spot_ire;
             flg = s->spot_flags;
-            const uint8_t *src = (const uint8_t *)s->spot_c;
-            for (uint32_t i = 0u; i < 14u; ++i) body[2u + i] = src[i];
+            copy_u8(body + 2u, (const uint8_t *)s->spot_c, 14u);
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             if (sq1 == __atomic_load_n(&s->spot_seq, __ATOMIC_ACQUIRE)) {
                 pub = sq1 >> 1;
@@ -298,6 +306,16 @@ static int lwb_send_spot_reply(void) {
             }
         }
     }
+    /* Pack compact 4B CP WFM2/OPD live telemetry in previously unused tail body[16..19] */
+    body[16] = (uint8_t)((opd_st & 0x0fu)
+        | ((*(const volatile uint32_t *)(uintptr_t)VFX_HIST_CONT_VA != 0u) ? 0x10u : 0u)
+        | ((*(const volatile uint32_t *)(uintptr_t)VFX_HIST_DONE_CB_VA != 0u) ? 0x20u : 0u)
+        | ((__atomic_load_n(&s->pub_seq, __ATOMIC_RELAXED) != 0u) ? 0x40u : 0u)
+        | ((__atomic_load_n(&s->notify_alive, __ATOMIC_RELAXED) != 0u) ? 0x80u : 0u));
+    body[17] = s->last_opd_x;
+    body[18] = s->last_opd_y;
+    body[19] = (uint8_t)((*(const volatile uint32_t *)(uintptr_t)CP_GFW_EXEC_MODE_VA & 0x0fu)
+        | ((__atomic_load_n(&s->og_active, __ATOMIC_RELAXED) & 0x03u) << 4));
     return lwb_send_pkt(LWB_OP_SPOT_REPLY, flg, pub, body, 20u);
 }
 
@@ -609,9 +627,7 @@ void dcal_cp_on_chroma4q(const uint8_t *c32, uint32_t phys_ch, uint32_t disp) {
         return;
     }
     struct dcal_cp_lcd_state *d = &g_wfm2_cp_state.dcal;
-    for (uint32_t i = 0u; i < 32u; ++i) {
-        d->stock_chroma4q[i] = c32[i];
-    }
+    copy_u8(d->stock_chroma4q, c32, 32u);
     d->stock_chroma_valid = 1u;
     dcal_emit_chroma4q(d, c32, phys_ch);
 }
@@ -633,9 +649,7 @@ void dcal_cp_on_enh8(const uint8_t *p8, uint32_t phys_ch, uint32_t disp) {
         return;
     }
     struct dcal_cp_lcd_state *d = &g_wfm2_cp_state.dcal;
-    for (uint32_t i = 0u; i < 8u; ++i) {
-        d->stock_enh8[i] = p8[i];
-    }
+    copy_u8(d->stock_enh8, p8, 8u);
     d->stock_enh8_valid = 1u;
     dcal_emit_enh8(d, p8, phys_ch);
 }
@@ -707,13 +721,9 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
                     d->gamma[c][i] = (gv <= 2047u) ? gv : 2047u;
                 }
             }
-            for (uint32_t i = 0u; i < 32u; ++i) {
-                d->chroma4q[i] = lp[340u + i];
-            }
+            copy_u8(d->chroma4q, lp + 340u, 32u);
             d->enh_en = lp[372u] ? 1u : 0u;
-            for (uint32_t i = 0u; i < 8u; ++i) {
-                d->enh8[i] = lp[373u + i];
-            }
+            copy_u8(d->enh8, lp + 373u, 8u);
             d->dsi_wrcabc = lp[381u];
             __atomic_fetch_add(&d->dsi_gen, 1u, __ATOMIC_RELEASE); /* Force fresh DSI 0x55 emit */
             __atomic_store_n(&d->active, (p[3] != 0u) ? 1u : 0u, __ATOMIC_RELEASE);
@@ -781,7 +791,9 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
     uint32_t sa_hi = *(const volatile uint32_t *)(item + 0x04u);
     uint32_t x_size = *(const volatile uint16_t *)(item + 0x0cu);
     uint32_t y_size = *(const volatile uint16_t *)(item + 0x0eu);
-    if (x_size < 40u || x_size > WFM2_COLS || y_size < 26u || y_size > WFM2_MAX_ROWS) {
+    s->last_opd_x = (uint8_t)x_size;
+    s->last_opd_y = (uint8_t)y_size;
+    if (x_size < 16u || x_size > WFM2_COLS || y_size < 12u || y_size > WFM2_MAX_ROWS) {
         return;
     }
 
@@ -806,7 +818,6 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
                       + (uint32_t)smap[cy * x_size + cx];
         uint8_t s_ire = (uint8_t)smap_to_ire((ssum + 2u) >> 2, scale);
         uint8_t s_flg = 1u;
-        uint16_t sc[4] = {0u, 0u, 0u, 0u};
         /* 4.51 safe: do not dereference unverified msaout SA offset on CP LiveView path. */
         uint16_t swb[3] = {0x1000u, 0x1000u, 0x1000u};
         uintptr_t wbp = *(const volatile uint32_t *)(uintptr_t)CP_WB_ROOT_PTR_VA;
@@ -824,13 +835,19 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
         __atomic_thread_fence(__ATOMIC_ACQ_REL);
         s->spot_ire = s_ire;
         s->spot_flags = s_flg;
-        for (uint32_t k = 0u; k < 4u; ++k) s->spot_c[k] = sc[k];
-        for (uint32_t k = 0u; k < 3u; ++k) s->spot_wb[k] = swb[k];
+        s->spot_wb[0] = swb[0];
+        s->spot_wb[1] = swb[1];
+        s->spot_wb[2] = swb[2];
         __atomic_store_n(&s->spot_seq, sq + 2u, __ATOMIC_RELEASE);
     }
 
+    uint8_t alive = __atomic_load_n(&s->notify_alive, __ATOMIC_RELAXED);
+    if (alive != 0u) {
+        __atomic_store_n(&s->notify_alive, (uint8_t)(alive - 1u), __ATOMIC_RELAXED);
+    }
     if (*(const volatile uint32_t *)(uintptr_t)VFX_HIST_CONT_VA == 0u
-        && *(const volatile uint32_t *)(uintptr_t)VFX_HIST_DONE_CB_VA == 0u) {
+        && *(const volatile uint32_t *)(uintptr_t)VFX_HIST_DONE_CB_VA == 0u
+        && alive == 0u) {
         if (__atomic_load_n(&s->slot_seq[0], __ATOMIC_RELAXED) != 0u
             || __atomic_load_n(&s->slot_seq[1], __ATOMIC_RELAXED) != 0u) {
             __atomic_store_n(&s->slot_seq[0], 0u, __ATOMIC_RELEASE);
@@ -983,76 +1000,53 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
         uint32_t c_clip = 0u;
         uint32_t c_crush = 0u;
 
+        /* Unified Landscape (screen L->R = sensor x) / Portrait (screen L->R = sensor y) sampler. */
+        uint32_t dim = is_portrait ? eff_h : eff_w;
+        uint32_t col_i = (orient == WFM2_ORIENT_PORTRAIT_CW90) ? (WFM2_COLS - 1u - c) : c;
+        uint32_t pos_q5 = (dim > 1u)
+            ? (uint32_t)(((uint64_t)(col_i * (dim - 1u) * 32u + 23u) * 0x0572620bu) >> 32)
+            : 0u;
+        uint32_t idx0 = pos_q5 >> 5;
+        uint32_t w1 = pos_q5 & 31u;
+        uint32_t w0 = 32u - w1;
+        uint32_t step_b = (w1 != 0u && idx0 + 1u < dim) ? 1u : 0u;
+        const uint16_t *ptr_a, *ptr_b;
         if (is_portrait == 0u) {
-            /* Landscape: screen L->R = sensor x0 -> x1-1, aggregate vertically along sensor y. */
-            uint32_t pos_q5 = (eff_w > 1u)
-                ? (uint32_t)(((uint64_t)(c * (eff_w - 1u) * 32u + 23u) * 0x0572620bu) >> 32)
-                : 0u;
-            uint32_t idx0 = pos_q5 >> 5;
-            uint32_t w1 = pos_q5 & 31u;
-            uint32_t w0 = 32u - w1;
             uint32_t sx_a = x0 + idx0;
-            uint32_t sx_b = (w1 != 0u && idx0 + 1u < eff_w) ? (sx_a + 1u) : sx_a;
-            const uint16_t *cell_a = smap + y0 * x_size + sx_a;
-            const uint16_t *cell_b = smap + y0 * x_size + sx_b;
-            for (uint32_t r = 0u; r < active_rows; ++r) {
-                uint32_t ra = *cell_a;
-                uint32_t rb = *cell_b;
-                cell_a += x_size;
-                cell_b += x_size;
-                uint32_t raw = (w0 * ra + w1 * rb + 16u) >> 5;
-                uint32_t raw_dom = (w0 >= w1) ? ra : rb;
-                uint32_t ire = smap_to_ire(raw, scale);
-                if (ire > peak_ire) {
-                    peak_ire = (uint8_t)ire;
-                }
-                if (ire < floor_ire) {
-                    floor_ire = (uint8_t)ire;
-                }
-                if (ire >= 100u || raw_dom >= OPD_CLIP_RAW) {
-                    c_clip = 1u;
-                }
-                if (ire <= 2u) {
-                    c_crush = 1u;
-                }
-                cnt[ire_to_bin89(ire)]++;
-            }
+            ptr_a = smap + y0 * x_size + sx_a;
+            ptr_b = ptr_a + step_b;
         } else {
-            /* Portrait: screen L->R = sensor y (CW90: y1-1->y0, CCW90: y0->y1-1), aggregate along sensor x. */
-            uint32_t sc = (orient == WFM2_ORIENT_PORTRAIT_CW90) ? (WFM2_COLS - 1u - c) : c;
-            uint32_t pos_q5 = (eff_h > 1u)
-                ? (uint32_t)(((uint64_t)(sc * (eff_h - 1u) * 32u + 23u) * 0x0572620bu) >> 32)
-                : 0u;
-            uint32_t idx0 = pos_q5 >> 5;
-            uint32_t w1 = pos_q5 & 31u;
-            uint32_t w0 = 32u - w1;
             uint32_t sy_a = y0 + idx0;
-            uint32_t sy_b = (w1 != 0u && idx0 + 1u < eff_h) ? (sy_a + 1u) : sy_a;
-            const uint16_t *row_a = smap + sy_a * x_size + x0;
-            const uint16_t *row_b = smap + sy_b * x_size + x0;
-            for (uint32_t r = 0u; r < active_rows; ++r) {
-                uint32_t rx = (eff_w <= WFM2_MAX_ROWS)
+            ptr_a = smap + sy_a * x_size + x0;
+            ptr_b = ptr_a + step_b * x_size;
+        }
+        for (uint32_t r = 0u; r < active_rows; ++r) {
+            uint32_t off;
+            if (is_portrait == 0u) {
+                off = r * x_size;
+            } else {
+                off = (eff_w <= WFM2_MAX_ROWS)
                     ? r
                     : (uint32_t)(((uint64_t)(r * (eff_w - 1u) + 14u) * 0x08d3dcb1u) >> 32);
-                uint32_t ra = row_a[rx];
-                uint32_t rb = row_b[rx];
-                uint32_t raw = (w0 * ra + w1 * rb + 16u) >> 5;
-                uint32_t raw_dom = (w0 >= w1) ? ra : rb;
-                uint32_t ire = smap_to_ire(raw, scale);
-                if (ire > peak_ire) {
-                    peak_ire = (uint8_t)ire;
-                }
-                if (ire < floor_ire) {
-                    floor_ire = (uint8_t)ire;
-                }
-                if (ire >= 100u || raw_dom >= OPD_CLIP_RAW) {
-                    c_clip = 1u;
-                }
-                if (ire <= 2u) {
-                    c_crush = 1u;
-                }
-                cnt[ire_to_bin89(ire)]++;
             }
+            uint32_t ra = ptr_a[off];
+            uint32_t rb = ptr_b[off];
+            uint32_t raw = (w0 * ra + w1 * rb + 16u) >> 5;
+            uint32_t raw_dom = (w0 >= w1) ? ra : rb;
+            uint32_t ire = smap_to_ire(raw, scale);
+            if (ire > peak_ire) {
+                peak_ire = (uint8_t)ire;
+            }
+            if (ire < floor_ire) {
+                floor_ire = (uint8_t)ire;
+            }
+            if (ire >= 100u || raw_dom >= OPD_CLIP_RAW) {
+                c_clip = 1u;
+            }
+            if (ire <= 2u) {
+                c_crush = 1u;
+            }
+            cnt[ire_to_bin89(ire)]++;
         }
 
         if (c_clip != 0u) {
@@ -1118,6 +1112,7 @@ void wfm2_cp_pack_notify(const uint16_t *y_src, uint8_t *pkt_base) {
 
     uint8_t *tail = pkt_base + 0x10au;
     struct wfm2_cp_state *s = &g_wfm2_cp_state;
+    __atomic_store_n(&s->notify_alive, 120u, __ATOMIC_RELAXED);
 
     if (*(const volatile uint32_t *)(uintptr_t)OPD_RUN_STATE_VA != 2u) {
         s->stale_ticks = WFM2_STALE_MAX + 1u;

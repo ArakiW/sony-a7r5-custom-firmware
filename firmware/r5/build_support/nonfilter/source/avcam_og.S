@@ -56,6 +56,7 @@ avcam_og_desc_hook:
     ldrh    w17, [x19, #0xa]
     adrp    x16, avcam_og_rw_base
     add     x16, x16, :lo12:avcam_og_rw_base
+    str     wzr, [x16, #0]
     cmp     w15, #0xf00
     b.ne    1f
     cmp     w17, #0xa00
@@ -65,10 +66,7 @@ avcam_og_desc_hook:
 2:
     str     w17, [x16, #0]
     mov     w17, #0x870
-    b       3f
 1:
-    str     wzr, [x16, #0]
-3:
     ldr     x16, [sp], #16
     ret
 
@@ -103,14 +101,13 @@ avcam_og_prof_avc:
     add     x16, x16, #0x40
     add     x16, x16, x0, lsl #8
     /* Copy 256 bytes (32 x 8B) preserving x14, x16, x17, w3 */
-    mov     x2, #0
+    mov     x2, #256
 2:
+    subs    x2, x2, #8
     ldr     x0, [x14, x2]
     str     x0, [x16, x2]
-    add     x2, x2, #8
-    cmp     x2, #256
     b.ne    2b
-    /* Patch exact 4 fields across all A7R5 4.00 4K HEVC/AVC/S-I profiles */
+    /* Patch exact 4 fields across all A7R5 4.00 4K HEVC (+0x8c) & AVC/S-I (+0x90) profiles */
     ldrh    w0, [x16, #0x06]
     cmp     w0, #0x870
     b.ne    3f
@@ -122,26 +119,27 @@ avcam_og_prof_avc:
     str     w3, [x16, #0x38]
 4:
     ldrh    w0, [x16, #0x56]
-    cmp     w0, #0x430
-    b.ne    41f
     lsr     w1, w3, #1              /* 2560->1280 (0x500), 1632->816 (0x330) */
-    strh    w1, [x16, #0x56]
-    b       5f
-41:
+    cmp     w0, #0x430
+    b.eq    42f
     cmp     w0, #0x440
     b.ne    5f
-    mov     w1, #0x500
     cmp     w3, #0xa00
     b.eq    42f
-    mov     w1, #0x340              /* 1088 -> 832 (0x340) for 1632 */
+    add     w1, w1, #0x10           /* 1088 -> 832 (0x340) for 1632 */
 42:
     strh    w1, [x16, #0x56]
 5:
-    ldrh    w0, [x16, #0x8c]
+    ldrh    w0, [x16, #0x8c]        /* HEVC (XAVC HS 4K): all 92 profiles store 2160 at +0x8c */
     cmp     w0, #0x870
     b.ne    6f
     strh    w3, [x16, #0x8c]
 6:
+    ldrh    w0, [x16, #0x90]        /* AVC (XAVC S / S-I 4K): all 86 profiles store 2160 at +0x90 */
+    cmp     w0, #0x870
+    b.ne    7f
+    strh    w3, [x16, #0x90]
+7:
     str     x16, [x17]
     ldp     x2, x3, [sp, #0x10]
     ldp     x0, x1, [sp], #0x20

@@ -10,6 +10,8 @@
 .endm
 trampoline r5_ui_original_guide_model_0, "add x0,x0,#0x4f,lsl #12", r5_ui_native_guide_model_0_continue
 trampoline r5_ui_original_guide_model_1, "add x0,x0,#0x47,lsl #12", r5_ui_native_guide_model_1_continue
+trampoline r5_ui_original_guide_shootmode_0, "add x0,x0,#0x3f,lsl #12", r5_ui_native_guide_shootmode_0_continue
+trampoline r5_ui_original_guide_shootmode_1, "add x0,x0,#0x37,lsl #12", r5_ui_native_guide_shootmode_1_continue
 trampoline r5_ui_original_guide_update, "stp x29,x30,[sp,#-0x20]!", r5_ui_native_guide_update_continue
 trampoline r5_ui_original_guide_destroy, "stp x29,x30,[sp,#-0x20]!", r5_ui_native_guide_destroy_continue
 
