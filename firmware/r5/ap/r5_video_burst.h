@@ -15,9 +15,9 @@
 #include "r5_vidbst_proto.h"
 
 /* ============================================================================
- * Ver. 4.18 Private Menu IDs (strictly non-overlapping rows & resource blocks):
- *  - MID 0x642: 3:2 全画幅 Open Gate  (Setup -> Display Option, gid=0x3a, slot 13)
- *      Rows: 0x1750..0x1751 (2 rows), Res: 0x02ff4870..0x02ff4874, Icon: 0x02001e7c
+ * Ver. 4.19 Private Menu IDs (strictly non-overlapping rows & resource blocks):
+ *  - MID 0x642: 视频原生画幅          (Setup -> Display Option, gid=0x3a, slot 13)
+ *      Rows: 0x1750..0x1752 (3 rows), Res: 0x02ff4870..0x02ff4874, Icon: 0x02001e7c
  *  - MID 0x643: RAW 色深模式          (Shooting -> Drive Mode,  gid=0x05, slot 12)
  *      Rows: 0x1758..0x175a (3 rows), Res: 0x02ff4880..0x02ff4885, Icon: 0x02001e7d
  *  - MID 0x644: 电子连拍加速          (Shooting -> Drive Mode,  gid=0x05, slot 13)
@@ -28,9 +28,9 @@
 
 #define R5_OG_MENU_ID           0x642u
 #define R5_OG_ROW_FIRST         0x1750u
-#define R5_OG_ROW_COUNT         VIDB_OG_COUNT       /* 2 */
+#define R5_OG_ROW_COUNT         VIDB_OG_COUNT       /* 3 */
 #define R5_OG_TITLE_RESOURCE    0x02ff4870u
-#define R5_OG_NAME_RESOURCE     0x02ff4871u         /* +0..+1 */
+#define R5_OG_NAME_RESOURCE     0x02ff4871u         /* +0..+2 */
 #define R5_OG_HELP_RESOURCE     0x02ff4874u
 #define R5_OG_ICON_ID           0x02001e7cu
 

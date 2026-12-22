@@ -1,15 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Dynamic in-camera switchable 3:2 Full-Frame Open Gate (3840x2560) CP driver for Sony ILCE-7RM5 4.00.
+ * Dynamic in-camera switchable 3:2 Full-Frame Open Gate (3840x2560) & Native 2.35:1
+ * Widescreen (3840x1632) CP driver for Sony ILCE-7RM5 4.00.
  * Based on Arcane Lantern's work <https://github.com/ArcaneLantern> (ogh2560_a7r5_v1, outsz2560_a7r5_v1,
  * lcdfill_a7r5_v1) and contributor lynchseattle (vwin_a7r5_v2).
  *
  * Linked into dedicated CP high-RAM pages:
  *   - RX: 0x01afc000..0x01afd000 (4 KiB, loaded by wfm2_cp_early_loader)
  *   - RW: 0x01afd000..0x01b00000 (12 KiB, zeroed at boot)
- * When active == 0: 100% stock 16:9 4K & 8K tables, geometry, output size, and LCD fill.
- * When active == 1: swaps pobj tables, stored drive-param records (0x880/0x8c0 NTSC/PAL),
+ * When active == 0 (Stock): 100% stock 16:9 4K & 8K tables, geometry, output size, and LCD fill.
+ * When active == 1 (3:2 OG): swaps pobj tables, stored drive-param records (0x880/0x8c0 NTSC/PAL),
  *   picture records, vwin_a7r5_v2 col-11 fine window, geometry, output size (guarded vs 50/60p),
  *   and rear LCD 3:2 fill + focus frame rects cleanly in RAM without mutating ROM.
+ * When active == 2 (2.35:1 Native): keeps 100% stock sensor/IMX451E tables (zero sensor risk),
+ *   sets 4K output size to 3840x1632 (24/25/30/50/60p FF & S35), injects 40:17 aspect into
+ *   native CalcRC (0x4b631e -> 0xb07a26) for 1:1 square-pixel centered crop on BOTH LiveView & REC,
+ *   and sets VDF ratio 40:17 (0x1f10a0) + AF/Tracking rects (0,87,640,306 LCD / 0,104,640,272 EVF)
+ *   strictly in Movie EE/REC (exec_mode 2/3).
  */
 #include <stdint.h>
 #include "r5_opengate_cp_data.h"
@@ -30,6 +36,8 @@
 #define OG_OUTSZ_RAM_VA    0x01915BB8u
 #define OG_OUTSZ_STOCK     0x08700F00u /* 3840x2160 */
 #define OG_OUTSZ_2560      0x0A000F00u /* 3840x2560 */
+#define OG_OUTSZ_1632      0x06600F00u /* 3840x1632 */
+#define OG_EXEC_MODE_VA    0x0157B7BCu /* 2=Movie EE, 3=Movie REC */
 
 #define OG_REGMAT_BASE     0x011024B4u
 #define OG_MODE_COL_TBL    0x01102D6Cu
@@ -43,10 +51,11 @@ struct r5_og_cp_ram {
     uint8_t  str1[1406];       /* shadow of 0x00ea4c44 (pobj+0x38) */
     uint8_t  readout[666];     /* shadow of 0x00ea53c8 (pobj+0x44) */
     uint8_t  geom[300];        /* shadow of 0x00d5840c (24 rows + sentinel) */
-    uint8_t  lcd[3][120];      /* shadows of 0x00e89794/80c/884 */
+    uint8_t  lcd[3][120];      /* shadows of 0x00e89794/80c/884 (3:2 OG) */
+    uint8_t  lcd_w235[3][120]; /* shadows of 0x00e89794/80c/884 (2.35:1 LCD+EVF) */
     uint32_t pobj_va;          /* captured ImagerDrvParam_IMX451E pobj */
     uint32_t materialized;     /* 1 once shadow tables have been built */
-    uint32_t active;           /* 1 when Open Gate 3:2 is active */
+    uint32_t active;           /* 0=Stock 16:9, 1=3:2 OG, 2=2.35:1 Native */
     uint32_t desired;          /* pending desired state if IPC arrived pre-pobj */
     uint32_t raw_bit_mode;     /* 4.18: 0=Auto, 1=Force 14b, 2=Force 12b */
     uint32_t elec_burst_boost; /* 4.18: 0=Stock, 1=Elec Hi+ Boost (Mech<=10fps) */
@@ -118,6 +127,17 @@ static void og_materialize_once(void) {
         r->lcd[k][66] = 0x00u; r->lcd[k][67] = 0x00u;
         r->lcd[k][68] = 0x80u; r->lcd[k][69] = 0x02u;
         r->lcd[k][70] = 0xe0u; r->lcd[k][71] = 0x01u;
+
+        og_copy(r->lcd_w235[k], k_lcd_bases[k], 120u);
+        /* Native 2.35:1 (40:17): Rear LCD 3:2 grid +64 = (0,87,640,306), EVF 4:3 grid +104 = (0,104,640,272) */
+        r->lcd_w235[k][64]  = 0x00u; r->lcd_w235[k][65]  = 0x00u;
+        r->lcd_w235[k][66]  = 0x57u; r->lcd_w235[k][67]  = 0x00u;
+        r->lcd_w235[k][68]  = 0x80u; r->lcd_w235[k][69]  = 0x02u;
+        r->lcd_w235[k][70]  = 0x32u; r->lcd_w235[k][71]  = 0x01u;
+        r->lcd_w235[k][104] = 0x00u; r->lcd_w235[k][105] = 0x00u;
+        r->lcd_w235[k][106] = 0x68u; r->lcd_w235[k][107] = 0x00u;
+        r->lcd_w235[k][108] = 0x80u; r->lcd_w235[k][109] = 0x02u;
+        r->lcd_w235[k][110] = 0x10u; r->lcd_w235[k][111] = 0x01u;
     }
     __asm__ volatile ("dsb sy" ::: "memory");
     r->materialized = 1u;
@@ -147,16 +167,17 @@ static void og_patch_stored_records(uint32_t pobj_va, uint32_t enable) {
     }
 }
 
-void r5_og_cp_set(uint32_t enable) {
+void r5_og_cp_set(uint32_t mode) {
     struct r5_og_cp_ram *r = &g_og_cp_ram;
-    uint32_t en = enable ? 1u : 0u;
-    r->desired = en;
+    uint32_t m = (mode < VIDB_OG_COUNT) ? mode : 0u;
+    uint32_t og32 = (m == VIDB_OG_ON) ? 1u : 0u;
+    r->desired = m;
     og_materialize_once();
 
     uint32_t pobj_va = r->pobj_va;
     if (pobj_va != 0u) {
         volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)pobj_va;
-        if (en != 0u) {
+        if (og32 != 0u) {
             p[0x14u / 4u] = (uint32_t)(uintptr_t)r->crop;
             p[0x20u / 4u] = (uint32_t)(uintptr_t)r->lc;
             p[0x34u / 4u] = (uint32_t)(uintptr_t)r->str0;
@@ -169,16 +190,17 @@ void r5_og_cp_set(uint32_t enable) {
             p[0x38u / 4u] = OG_STOCK_STR1;
             p[0x44u / 4u] = OG_STOCK_READOUT;
         }
-        og_patch_stored_records(pobj_va, en);
+        og_patch_stored_records(pobj_va, og32);
     }
 
     volatile uint32_t *outsz = (volatile uint32_t *)(uintptr_t)OG_OUTSZ_RAM_VA;
     uint32_t cur_out = *outsz;
-    if (cur_out == OG_OUTSZ_STOCK || cur_out == OG_OUTSZ_2560) {
-        *outsz = en ? OG_OUTSZ_2560 : OG_OUTSZ_STOCK;
+    if (cur_out == OG_OUTSZ_STOCK || cur_out == OG_OUTSZ_2560 || cur_out == OG_OUTSZ_1632) {
+        *outsz = (m == VIDB_OG_ON) ? OG_OUTSZ_2560
+               : ((m == VIDB_OG_W235) ? OG_OUTSZ_1632 : OG_OUTSZ_STOCK);
     }
     __asm__ volatile ("dsb sy" ::: "memory");
-    __atomic_store_n(&r->active, en, __ATOMIC_RELEASE);
+    __atomic_store_n(&r->active, m, __ATOMIC_RELEASE);
 }
 
 /* Captured at epilogue of 0x0095f94c (ImagerDrvParam_IMX451E ctor) with r0 = pobj */
@@ -191,26 +213,26 @@ void r5_og_on_pobj_init(uint32_t pobj_va) {
     }
     g_og_cp_ram.pobj_va = pobj_va;
     if (g_og_cp_ram.desired != 0u) {
-        r5_og_cp_set(1u);
+        r5_og_cp_set(g_og_cp_ram.desired);
     }
 }
 
 uint32_t r5_og_get_pic0(void) {
-    return (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) != 0u &&
+    return (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) == VIDB_OG_ON &&
             g_og_cp_ram.materialized != 0u)
         ? (uint32_t)(uintptr_t)g_og_cp_ram.pic0
         : OG_STOCK_PIC0;
 }
 
 uint32_t r5_og_get_pic1(void) {
-    return (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) != 0u &&
+    return (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) == VIDB_OG_ON &&
             g_og_cp_ram.materialized != 0u)
         ? (uint32_t)(uintptr_t)g_og_cp_ram.pic1
         : OG_STOCK_PIC1;
 }
 
 uint32_t r5_og_get_geom(void) {
-    return (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) != 0u &&
+    return (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) == VIDB_OG_ON &&
             g_og_cp_ram.materialized != 0u)
         ? (uint32_t)(uintptr_t)g_og_cp_ram.geom
         : OG_STOCK_GEOM;
@@ -221,10 +243,19 @@ uint32_t r5_og_get_lcd(uint32_t idx) {
     if (idx >= 3u) {
         return OG_STOCK_LCD0;
     }
-    return (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) != 0u &&
-            g_og_cp_ram.materialized != 0u)
-        ? (uint32_t)(uintptr_t)g_og_cp_ram.lcd[idx]
-        : k_stock[idx];
+    uint32_t act = __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE);
+    if (g_og_cp_ram.materialized != 0u) {
+        if (act == VIDB_OG_ON) {
+            return (uint32_t)(uintptr_t)g_og_cp_ram.lcd[idx];
+        }
+        if (act == VIDB_OG_W235) {
+            uint32_t em = *(const volatile uint32_t *)(uintptr_t)OG_EXEC_MODE_VA;
+            if (em == 2u || em == 3u) {
+                return (uint32_t)(uintptr_t)g_og_cp_ram.lcd_w235[idx];
+            }
+        }
+    }
+    return k_stock[idx];
 }
 
 /* Re-implements 0x0095f462(this_unused, mode_idx) + applies vwin_a7r5_v2 & ogh2560 col-11 overrides */
@@ -242,7 +273,7 @@ void r5_og_regmat_load(uint32_t unused_r0, uint32_t mode_idx) {
         reg_va = *(const uint32_t *)row;
     } while (reg_va != 0u);
 
-    if (col == 11u && __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) != 0u) {
+    if (col == 11u && __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) == VIDB_OG_ON) {
         /* Combined ogh2560_a7r5_v1 (sites 8,9,10) + vwin_a7r5_v2 (5 words) for col 11 (modes 0x880/0x8c0):
          *   0x01184ba4 = 0x05 (vwin flags=5, overrides ogh2560 0x00)
          *   0x01184ba8 = 0x49 (vwin start_lo = 73)
@@ -262,8 +293,15 @@ void r5_og_regmat_load(uint32_t unused_r0, uint32_t mode_idx) {
 /* Hook at 0x004b5940 (replaces ldr.w r0, [r0, #0x88] with r0=0x01915b30, r6=fmt_state) */
 uint32_t r5_og_get_outsz(uint32_t base_r0, uint32_t fmt_r6) {
     uint32_t val = *(const volatile uint32_t *)(uintptr_t)(base_r0 + 0x88u);
-    if (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) == 0u) {
+    uint32_t act = __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE);
+    if (act == VIDB_OG_OFF) {
         return val;
+    }
+    if (val != OG_OUTSZ_STOCK && val != OG_OUTSZ_2560 && val != OG_OUTSZ_1632) {
+        return val;
+    }
+    if (act == VIDB_OG_W235) {
+        return OG_OUTSZ_1632; /* 3840x1632 supported at 24/25/30/50/60p (FF & S35) */
     }
     /* Guard 50p/60p (fps enum 5 or 6 at [r6 + 0x70]) from ever receiving 2560 height */
     if (fmt_r6 >= 0x01000000u && fmt_r6 < 0xF0000000u) {
@@ -276,10 +314,38 @@ uint32_t r5_og_get_outsz(uint32_t base_r0, uint32_t fmt_r6) {
 }
 
 uint32_t r5_og_lcdfill_filter(uint32_t stock_val, uint32_t idx_r2) {
-    if (idx_r2 == 1u && __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) != 0u) {
-        return 0u; /* lcdfill_a7r5_v1: 0x1f0ea8 (3 -> 0) fills 3:2 rear LCD */
+    if (idx_r2 == 1u && __atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) == VIDB_OG_ON) {
+        return 0u; /* lcdfill_a7r5_v1: 0x1f0ea8 (3 -> 0) fills 3:2 rear LCD (3:2 OG only) */
     }
     return stock_val;
+}
+
+/* 4.19 Native 2.35:1 CalcRC pre-hook (at 0x004b631e before bl #0x00b07a26):
+ * Strictly when active == 2 AND requested output is 3840x1632, inject aspect 40:17 into PRM+0x30/0x32
+ * so CalcRC performs centered 1:1 square-pixel crop for BOTH Recording (ch 1) & LiveView (ch 0). */
+void r5_og_calcrc_prepare(uint32_t inp_va, uint32_t prm_va) {
+    if (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) != VIDB_OG_W235) {
+        return;
+    }
+    if (inp_va < 0x01000000u || inp_va >= 0xF0000000u ||
+        prm_va < 0x01000000u || prm_va >= 0xF0000000u) {
+        return;
+    }
+    if (*(const volatile uint32_t *)(uintptr_t)(inp_va + 0x1cu) == 3840u &&
+        *(const volatile uint32_t *)(uintptr_t)(inp_va + 0x20u) == 1632u) {
+        *(volatile uint16_t *)(uintptr_t)(prm_va + 0x30u) = 40u;
+        *(volatile uint16_t *)(uintptr_t)(prm_va + 0x32u) = 17u;
+    }
+}
+
+/* 4.19 Native 2.35:1 VDF aspect ratio predicate (at 0x001f10a0 in RATIO_FN 0x001f107c):
+ * Active ONLY in Movie EE (2) or Movie REC (3) — never affects Still 16:9 or Playback. */
+uint32_t r5_og_vdf_is_w235(void) {
+    if (__atomic_load_n(&g_og_cp_ram.active, __ATOMIC_ACQUIRE) != VIDB_OG_W235) {
+        return 0u;
+    }
+    uint32_t em = *(const volatile uint32_t *)(uintptr_t)OG_EXEC_MODE_VA;
+    return (em == 2u || em == 3u) ? 1u : 0u;
 }
 
 /* Unified 4.18 VIDB config entry point called from RX1 wfm2_cp_on_orient_msg */

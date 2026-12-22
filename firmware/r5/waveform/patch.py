@@ -90,6 +90,9 @@ CP_V418_VENEER_HOOKS = (
     (0x00128560, 0x00bef4ac, 'r5_og_lcd0_hook', False, 'c0f2e802', True),
     (0x00128e30, 0x00bef4b4, 'r5_og_lcd1_hook', False, 'c0f2e802', True),
     (0x00129952, 0x00bef4bc, 'r5_og_lcd2_hook', False, 'c0f2e802', True),
+    # Native 2.35:1 Widescreen CP (RX2) — uses clean slots freed by FL3 Gamma slot-6 relocation to SOUND+0xdc0
+    (0x004b631e, 0x00befdc0, 'r5_og_calcrc_hook', True, '51f282f3', True),
+    (0x001f10a0, 0x00befdc8, 'r5_og_vdf_ratio_hook', False, '4ff0090e', True),
 )
 # 5 stubbed ddl_VfxSetMlut* functions (38B each): in-place ldr.w pc (with 2B nop where addr%4==2)
 CP_MLUT_INPLACE_STUBS = (
@@ -739,7 +742,8 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
             (0x00bef168, 0x00bef1c8, '4.18 Burst/MLUT/OG 跳板槽 A'),
             (0x00bef1c8, 0x00bef1f8, '屏幕校色 VPH 跳板槽'),
             (0x00bef208, 0x00bef218, '4.18 OpenGate 跳板槽 B'),
-            (0x00bef4ac, 0x00bef4c4, '4.18 OpenGate 跳板槽 C')):
+            (0x00bef4ac, 0x00bef4c4, '4.18 OpenGate 跳板槽 C'),
+            (0x00befdc0, 0x00befdd0, '4.19 2.35:1 跳板槽 D')):
         if current[start - CP_BASE:end - CP_BASE] != bytes(end - start):
             raise ValueError(f'波形图 V2 CP {label}已被占用：{start:#x}..{end:#x}')
 

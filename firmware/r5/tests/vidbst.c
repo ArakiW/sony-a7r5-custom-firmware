@@ -1,4 +1,4 @@
-/* Host ASan/UBSan unit tests for Ver. 4.18 VIDBST.BIN codec & op-0x147 De-Squeeze rewrite. */
+/* Host ASan/UBSan unit tests for Ver. 4.19 VIDBST.BIN codec & op-0x147 De-Squeeze rewrite. */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -88,6 +88,14 @@ int main(void) {
         assert(r[1] == 0u);
         assert(rd16(r + 12) == exp_og_404[sel][0] && rd16(r + 14) == exp_og_404[sel][1] &&
                rd16(r + 16) == exp_og_404[sel][2] && rd16(r + 18) == exp_og_404[sel][3]);
+
+        /* Native 2.35:1 (og == 2): sel==0 stays automatic for CP VDF 40:17; sel>0 matches stock non-OG32 base */
+        make_op147_pkt(pkt, 38, 404, 0);
+        chg = r5_dsq_rewrite_packet(pkt, sel, 2u);
+        assert(chg == (sel != 0u));
+        assert(r[1] == (sel == 0u ? 1u : 0u));
+        assert(rd16(r + 12) == exp_stock_404[sel][0] && rd16(r + 14) == exp_stock_404[sel][1] &&
+               rd16(r + 16) == exp_stock_404[sel][2] && rd16(r + 18) == exp_stock_404[sel][3]);
     }
     /* Duplicate matching row or wrong opcode -> must refuse & leave stock */
     {

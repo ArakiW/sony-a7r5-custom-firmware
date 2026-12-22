@@ -36,8 +36,9 @@ extern uint32_t *r5_dsq_native_sysmode(void);
 #define VIDB_STORE_FILE    "VIDBST.BIN"
 #define VIDB_STORE_PENDING "VIDBST.NEW"
 
-/* MPR dynamic Open Gate discovery header (placed at mpr_base + 0x4601f0 by mpr_patch.py) */
-#define MPR_OG_MAGIC          0x3233474fu /* "OG32" */
+/* MPR dynamic Open Gate & Native 2.35:1 discovery header (placed at mpr_base + 0x4601f0 by mpr_patch.py) */
+#define MPR_OG_MAGIC          0x3233474fu /* "OG32" -> 3:2 3840x2560 */
+#define MPR_W235_MAGIC        0x35333257u /* "W235" -> 2.35:1 3840x1632 */
 #define MPR_SYM_VIDEO_COMB_VA 0x002d1658u
 #define MPR_OG_HDR_VA         0x004601f0u
 #define MPR_OG_STUB_VA        0x00460200u
@@ -114,8 +115,10 @@ static const uint16_t k_dsq_q[VIDB_DSQ_COUNT] = { 0u, 18u, 81u, 108u, 459u, 4u, 
 static const uint8_t  k_dsq_v[VIDB_DSQ_COUNT] = { 0u,  0u,  0u,   0u,   0u, 1u, 1u, 1u,  1u };
 
 int r5_dsq_rewrite_packet(uint8_t *buf, uint32_t sel, uint32_t og) {
+    uint32_t is_og32 = (og == VIDB_OG_ON) ? 1u : 0u;
     if (!buf || sel >= VIDB_DSQ_COUNT) return 0;
-    if (sel == 0u && !og) return 0;
+    /* Stock 16:9 (0) and Native 2.35:1 (2) with sel==0 stay automatic so CP VDF renders exact 16:9 / 2.35:1 */
+    if (sel == 0u && !is_og32) return 0;
     if (v_get16(buf + 2u) != 0x0147u) return 0;
 
     uint8_t *found = 0;
@@ -138,7 +141,7 @@ int r5_dsq_rewrite_packet(uint8_t *buf, uint32_t sel, uint32_t og) {
     uint32_t y0 = v_get16(found + 14u);
     uint32_t w0 = v_get16(found + 16u);
     uint32_t h0 = v_get16(found + 18u);
-    if (og && (sel == 0u || k_dsq_v[sel])) {
+    if (is_og32 && (sel == 0u || k_dsq_v[sel])) {
         x0 = 0u; y0 = 0u; w0 = 640u; h0 = 480u;
     }
     uint32_t p = k_dsq_p[sel], q = k_dsq_q[sel];
@@ -186,7 +189,7 @@ static uint32_t g_burst_rev, g_burst_gui_rev;
 static uint32_t g_dsq_rev, g_dsq_gui_rev;
 
 /* ---------------- Live State Getters ---------------- */
-uint32_t r5_vidbst_og_enabled(void)    { return LOAD(&g_og_enable) ? 1u : 0u; }
+uint32_t r5_vidbst_og_enabled(void)    { uint32_t v = LOAD(&g_og_enable); return v < VIDB_OG_COUNT ? v : 0u; }
 uint32_t r5_vidbst_rawbit_mode(void)   { uint32_t v = LOAD(&g_rawbit_mode); return v < VIDB_RAWBIT_COUNT ? v : 0u; }
 uint32_t r5_vidbst_burst_enabled(void) { return LOAD(&g_burst_boost) ? 1u : 0u; }
 uint32_t r5_vidbst_dsq_mode(void)      { uint32_t v = LOAD(&g_dsq_mode); return v < VIDB_DSQ_COUNT ? v : 0u; }
@@ -194,14 +197,14 @@ uint32_t r5_vidbst_dsq_mode(void)      { uint32_t v = LOAD(&g_dsq_mode); return 
 /* ---------------- Native op-0x147 De-Squeeze Entry (from r5_dsq_opt_hook.S) ---------------- */
 void r5_dsq_hook_c(uint8_t *buf) {
     uint32_t sel = LOAD(&g_dsq_mode);
-    uint32_t og = LOAD(&g_og_enable) ? 1u : 0u;
-    if (sel >= VIDB_DSQ_COUNT || (sel == 0u && !og)) return;
+    uint32_t og = r5_vidbst_og_enabled();
+    if (sel >= VIDB_DSQ_COUNT || (sel == 0u && og != VIDB_OG_ON)) return;
     uint32_t *m = r5_dsq_native_sysmode();
     if (!m || *m != 3u) return; /* Movie mode only */
     (void)r5_dsq_rewrite_packet(buf, sel, og);
 }
 
-/* ---------------- AP -> MPR Runtime Open Gate Flag Sync ---------------- */
+/* ---------------- AP -> MPR Runtime Open Gate / 2.35:1 Flag Sync ---------------- */
 static int mpr_sync_og(uint32_t og) {
     volatile uint32_t *flag_ptr = (volatile uint32_t *)LOAD(&g_mpr_og_flag_ptr);
     if (!flag_ptr) {
@@ -217,7 +220,9 @@ static int mpr_sync_og(uint32_t og) {
         flag_ptr = (volatile uint32_t *)(base + MPR_OG_FLAG_VA);
         STORE(&g_mpr_og_flag_ptr, flag_ptr);
     }
-    __atomic_store_n(flag_ptr, og ? MPR_OG_MAGIC : 0u, __ATOMIC_RELEASE);
+    uint32_t magic = (og == VIDB_OG_ON) ? MPR_OG_MAGIC
+                   : ((og == VIDB_OG_W235) ? MPR_W235_MAGIC : 0u);
+    __atomic_store_n(flag_ptr, magic, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -269,16 +274,16 @@ void r5_vidbst_force_burst_off(void) {
 }
 
 static unsigned og_selected(void) {
-    return LOAD(&g_og_enable) ? 1u : 0u;
+    return r5_vidbst_og_enabled();
 }
 static int og_commit(unsigned raw) {
     unsigned n = (raw - R5_OG_ROW_FIRST < R5_OG_ROW_COUNT) ? (raw - R5_OG_ROW_FIRST) : raw;
     if (n >= R5_OG_ROW_COUNT) return -1;
-    STORE(&g_og_enable, n ? 1u : 0u);
+    STORE(&g_og_enable, n);
     STORE(&g_cfg_dirty, 1u);
     STORE(&g_sync_dirty, 1u);
     STORE(&g_mpr_dirty, 1u);
-    (void)mpr_sync_og(n ? 1u : 0u);
+    (void)mpr_sync_og(n);
     __atomic_fetch_add(&g_og_rev, 1u, __ATOMIC_RELEASE);
     return 0;
 }
@@ -448,12 +453,13 @@ unsigned r5_vidbst_dsq_gui_changed(void) {
 }
 
 const char *r5_vidbst_menu_text(unsigned id) {
-    /* 0x642: 3:2 Open Gate */
-    if (id == R5_OG_TITLE_RESOURCE) return "3:2 Open Gate";
+    /* 0x642: Native Video Aspect (Stock 16:9 / 3:2 Open Gate / 2.35:1 Native Widescreen) */
+    if (id == R5_OG_TITLE_RESOURCE) return "视频原生画幅";
     if (id == R5_OG_NAME_RESOURCE + 0u) return "关 (原厂16:9)";
-    if (id == R5_OG_NAME_RESOURCE + 1u) return "开 (3:2 3840x2560)";
+    if (id == R5_OG_NAME_RESOURCE + 1u) return "3:2 片门全开 (3840x2560)";
+    if (id == R5_OG_NAME_RESOURCE + 2u) return "2.35:1 宽银幕 (3840x1632)";
     if (id == R5_OG_HELP_RESOURCE)
-        return "全幅3:2片门全开(仅XAVC HS/S/S-I 4K 24/25/30p，关代理；勿配8K/60p/S35/S&Q)；切换后切回放刷新预览";
+        return "原生切换4K视频画幅(非遮罩)：3:2片门全开(仅全幅24/25/30p)或2.35:1宽银幕(24-60p全幅/S35)；关代理，切回放刷新预览";
 
     /* 0x643: RAW Bit-Depth */
     if (id == R5_RAWBIT_TITLE_RESOURCE) return "RAW 色深模式";

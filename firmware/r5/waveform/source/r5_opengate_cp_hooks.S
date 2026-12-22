@@ -168,3 +168,36 @@ r5_burst_interval_hook:
     bl      r5_burst_interval_adjust
     pop     {r4, pc}
     .ltorg
+
+/* 11. 4.19 Native 2.35:1 CalcRC pre-hook at 0x004b631e (BL, replaces bl #0x00b07a26; r0=INP, r1=PRM, r2=OUTB, r3=AUX) */
+.section .text.r5_og_calcrc_hook,"ax",%progbits
+.balign 4
+.global r5_og_calcrc_hook
+.thumb_func
+r5_og_calcrc_hook:
+    push    {r0-r3, r4, lr}
+    bl      r5_og_calcrc_prepare
+    pop     {r0-r3, r4, lr}
+    ldr     r12, =0x00b07a27
+    bx      r12
+    .ltorg
+
+/* 12. 4.19 Native 2.35:1 VDF aspect ratio hook at 0x001f10a0 (B.W, replaces mov.w lr,#9; returns to 0x001f10b9) */
+.section .text.r5_og_vdf_ratio_hook,"ax",%progbits
+.balign 4
+.global r5_og_vdf_ratio_hook
+.thumb_func
+r5_og_vdf_ratio_hook:
+    push    {r1-r3, r12}
+    bl      r5_og_vdf_is_w235
+    cmp     r0, #0
+    pop     {r1-r3, r12}
+    beq     1f
+    mov.w   lr, #17
+    movs    r0, #40
+    ldr     pc, =0x001f10b9
+1:
+    mov.w   lr, #9
+    movs    r0, #16
+    ldr     pc, =0x001f10b9
+    .ltorg

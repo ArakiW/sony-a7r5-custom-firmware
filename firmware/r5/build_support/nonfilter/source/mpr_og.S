@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Dynamic 3:2 Open Gate (3840x2560) libmpr.so hooks for Sony ILCE-7RM5 4.00.
- * Based on Arcane Lantern's work (https://github.com/ArcaneLantern).
+ * Dynamic 3:2 Open Gate (3840x2560), Native 2.35:1 Widescreen (3840x1632), and
+ * Clip XML VideoLayout metadata hooks for Sony ILCE-7RM5 4.00 libmpr.so.
+ * Based on Arcane Lantern's work (https://github.com/ArcaneLantern) and
+ * contributor lynchseattle (xmlmeta_a7r5_v1 PR #9, placed cleanly in LOAD[6] RX
+ * without touching .rela.dyn).
  *
  * Reads runtime RW flag at LOAD[7] (mpr_og_rw_va = 0x470000):
- *   0           -> 100% stock g_videoParamComb (2160) & stock MP4 height (2160)
- *   0x3233474f  -> og_videoParamComb (2560 on rows 0,2,5,7,9) & MP4 height (2560)
- * CalcCodecLevel hook maps height 2560 -> 2160 for Level 5.0/5.1 while keeping
+ *   0           -> 100% stock g_videoParamComb (2160), MP4 height (2160), & Clip XML
+ *   0x3233474f  -> og_videoParamComb (2560), MP4 height (2560), XML height=2560 aspect="3:2"
+ *   0x35333257  -> w235_videoParamComb (1632), MP4 height (1632), XML height=1632 aspect="2.35:1"
+ * CalcCodecLevel hook maps 2560 & 1632 -> 2160 for clean Level 5.0/5.1/5.2 while keeping
  * 1080, 2160, and 8K (4320) 100% untouched.
  */
 .text
@@ -19,13 +23,21 @@ mpr_og_comb_\reg:
     ldr     w16, [x16]
     movz    w17, #0x474f
     movk    w17, #0x3233, lsl #16
-    sub     w16, w16, w17
-    cbnz    w16, 1f
+    sub     w17, w16, w17
+    cbz     w17, 2f
+    movz    w17, #0x3257
+    movk    w17, #0x3533, lsl #16
+    sub     w17, w16, w17
+    cbz     w17, 3f
+    ldr     \reg, [\reg, #0xa50]
+    ret
+2:
     adrp    \reg, mpr_og_comb_va
     add     \reg, \reg, :lo12:mpr_og_comb_va
     ret
-1:
-    ldr     \reg, [\reg, #0xa50]
+3:
+    adrp    \reg, mpr_w235_comb_va
+    add     \reg, \reg, :lo12:mpr_w235_comb_va
     ret
 .endm
 
@@ -34,7 +46,7 @@ DEFINE_COMB_GETTER x1
 DEFINE_COMB_GETTER x24
 DEFINE_COMB_GETTER x25
 
-/* Hook at 0x222a34 and 0x222a80 (replaces: mov w6, #0x870).
+/* Hook at 0x222a34 and 0x222a80 (BL, replaces: mov w6, #0x870).
  * Preserves NZCV and all regs except w6, x16, x17. */
 .global mpr_og_mp4_height
 mpr_og_mp4_height:
@@ -43,22 +55,116 @@ mpr_og_mp4_height:
     ldr     w16, [x16]
     movz    w17, #0x474f
     movk    w17, #0x3233, lsl #16
-    sub     w16, w16, w17
-    cbnz    w16, 1f
+    sub     w17, w16, w17
+    cbz     w17, 2f
+    movz    w17, #0x3257
+    movk    w17, #0x3533, lsl #16
+    sub     w17, w16, w17
+    cbz     w17, 3f
+    mov     w6, #0x870
+    ret
+2:
     mov     w6, #0xa00
     ret
-1:
-    mov     w6, #0x870
+3:
+    mov     w6, #0x660
     ret
 
 /* Hook at 0x2225e4 (avc1) and 0x222748 (hvc1) in CalcCodecLevel
- * (replaces: ldrh w0, [x1, #0x28]). Maps 2560 -> 2160 for Level 5.0/5.1;
+ * (BL, replaces: ldrh w0, [x1, #0x28]). Maps 2560 & 1632 -> 2160 for Level 5.0/5.1/5.2;
  * 1080, 2160, and 8K (4320) pass through unchanged. */
 .global mpr_og_codec_level_h
 mpr_og_codec_level_h:
     ldrh    w0, [x1, #0x28]
     cmp     w0, #0xa00
-    b.ne    1f
-    mov     w0, #0x870
+    b.eq    1f
+    cmp     w0, #0x660
+    b.ne    2f
 1:
+    mov     w0, #0x870
+2:
+    ret
+
+/* Hook at 0x252e40 (B, replaces: ldrh w0, [x20, #0x5e]; returns to 0x252e64).
+ * Rewrites NrtMetaWrapper::Init VideoLayout height & aspectRatio enum for 3840-wide
+ * 4K clips when active flag is OG32 (2560 / enum 5 -> "3:2") or W235 (1632 / enum 6 -> "2.35:1").
+ * Preserves x1..x7, x19..x30, sp identically to stock. */
+.global mpr_og_xml_init
+mpr_og_xml_init:
+    ldrh    w0, [x20, #0x5e]
+    ldr     w9, [x20, #0x48]
+    ldrh    w8, [x20, #0x5c]
+    cmp     w8, #0xf00
+    b.ne    .Lxml_done
+    adrp    x10, mpr_og_rw_va
+    add     x10, x10, :lo12:mpr_og_rw_va
+    ldr     w10, [x10]
+    movz    w8, #0x474f
+    movk    w8, #0x3233, lsl #16
+    cmp     w10, w8
+    b.ne    .Lxml_chk_w235
+    cmp     w0, #0x870
+    b.eq    .Lxml_set_og32
+    cmp     w0, #0xa00
+    b.ne    .Lxml_done
+.Lxml_set_og32:
+    mov     w0, #0xa00
+    mov     w9, #5
+    b       .Lxml_done
+.Lxml_chk_w235:
+    movz    w8, #0x3257
+    movk    w8, #0x3533, lsl #16
+    cmp     w10, w8
+    b.ne    .Lxml_done
+    cmp     w0, #0x870
+    b.eq    .Lxml_set_w235
+    cmp     w0, #0x660
+    b.ne    .Lxml_done
+.Lxml_set_w235:
+    mov     w0, #0x660
+    mov     w9, #6
+.Lxml_done:
+    strb    wzr, [x29, #0x80]
+    str     w0,  [x29, #0x74]
+    mov     w8,  #1
+    strb    w8,  [x29, #0x78]
+    strb    wzr, [x29, #0xa8]
+    str     wzr, [x29, #0xac]
+    str     w9,  [x29, #0x7c]
+    b       mpr_xml_init_ret
+
+/* Hook at 0x247638 (B, replaces: stp x29, x30, [sp, #-0x20]!).
+ * Clip-XML aspect enum -> SSO std::string (returned via x8, x0 = x8):
+ *   enum 5 -> "3:2"    (len 3)
+ *   enum 6 -> "2.35:1" (len 6)
+ *   all other enums -> stock function at 0x24763c. */
+.global mpr_og_xml_aspect
+mpr_og_xml_aspect:
+    ldr     w9, [x0]
+    cmp     w9, #5
+    b.eq    1f
+    cmp     w9, #6
+    b.eq    2f
+    stp     x29, x30, [sp, #-0x20]!
+    b       mpr_xml_asp_ret
+1:
+    add     x9, x8, #0x10
+    str     x9, [x8]
+    mov     x9, #3
+    str     x9, [x8, #8]
+    movz    w9, #0x3a33
+    movk    w9, #0x0032, lsl #16
+    str     w9, [x8, #0x10]
+    mov     x0, x8
+    ret
+2:
+    add     x9, x8, #0x10
+    str     x9, [x8]
+    mov     x9, #6
+    str     x9, [x8, #8]
+    movz    x9, #0x2e32
+    movk    x9, #0x3533, lsl #16
+    movk    x9, #0x313a, lsl #32
+    str     x9, [x8, #0x10]
+    mov     x0, x8
     ret

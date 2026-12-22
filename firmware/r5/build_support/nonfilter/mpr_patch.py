@@ -20,9 +20,10 @@ RAW_HOOK = 0x26c7ec
 JPEG_METADATA_HOOK = 0x274320
 PREFIX = 0x200
 OG_MAGIC = 0x3233474f
+W235_MAGIC = 0x35333257
 OG_COMB_STOCK_VA = 0x2d1658
 OG_COMB_BYTES = 336
-OG_COMB_HEIGHT_OFFS = (0x06, 0x36, 0x7e, 0xae, 0xde)  # rows 0, 2, 5, 7, 9 (2160 -> 2560)
+OG_COMB_HEIGHT_OFFS = (0x06, 0x36, 0x7e, 0xae, 0xde)  # rows 0, 2, 5, 7, 9 (2160 -> 2560 / 1632)
 OG_HDR_OFF = 0x1f0  # 16 B immutable discovery header at rx + 0x1f0 (after 8*56=448=0x1c0 phdrs)
 
 
@@ -58,13 +59,15 @@ def patch_mpr(raw, output):
     rxfile = align(len(raw))
     rw = rx + 65536
     rwfile = rxfile + 65536
-    # Derive 336B Open Gate g_videoParamComb dynamically from stock libmpr.so (zero stock bytes in repo!)
+    # Derive 336B Open Gate (2560) & 336B Native 2.35:1 (1632) g_videoParamComb dynamically from stock libmpr.so
     stock_comb_off = offset(OG_COMB_STOCK_VA)
     og_comb = bytearray(raw[stock_comb_off:stock_comb_off + OG_COMB_BYTES])
+    w235_comb = bytearray(raw[stock_comb_off:stock_comb_off + OG_COMB_BYTES])
     for rel in OG_COMB_HEIGHT_OFFS:
         if struct.unpack_from('<H', og_comb, rel)[0] != 2160:
             raise ValueError(f'MPR g_videoParamComb preimage mismatch at +{rel:#x}')
         struct.pack_into('<H', og_comb, rel, 2560)
+        struct.pack_into('<H', w235_comb, rel, 1632)
     output.mkdir(parents=True)
     (output / 'INCOMPLETE.json').write_text('{"state":"PATCHING_MPR"}\n')
     module = output / 'module'
@@ -91,7 +94,8 @@ def patch_mpr(raw, output):
     linker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(linker)
     og_comb_va = rx + 0x200
-    prefix_bytes = bytearray(PREFIX) + bytes(og_comb)
+    w235_comb_va = rx + 0x200 + OG_COMB_BYTES
+    prefix_bytes = bytearray(PREFIX) + bytes(og_comb) + bytes(w235_comb)
     externals = dict(aspect_mpr_native_aux_body=0x267180,
                      aspect_mpr_native_thumb=0x267194,
                      aspect_mpr_native_scn=0x2671d0,
@@ -102,7 +106,10 @@ def patch_mpr(raw, output):
                      aspect_mpr_native_jpeg_vtable=0x2fe800,
                      aspect_mpr_native_cammeta=0x273bbc,
                      mpr_og_rw_va=rw,
-                     mpr_og_comb_va=og_comb_va)
+                     mpr_og_comb_va=og_comb_va,
+                     mpr_w235_comb_va=w235_comb_va,
+                     mpr_xml_init_ret=0x252e64,
+                     mpr_xml_asp_ret=0x24763c)
     code, data, memory, symbols, relocations, layout = linker.link(
         objects, rx, rx + 65536, bytes(prefix_bytes), externals)
     if data or memory or len(code) > 65536:
@@ -122,20 +129,22 @@ def patch_mpr(raw, output):
     edit(offset(JPEG_METADATA_HOOK),
          branch(JPEG_METADATA_HOOK, symbols['aspect_mpr_jpeg_metadata'], link=True),
          bytes.fromhex('27feff97'))
-    # Ver. 4.18 Dynamic 3:2 Open Gate hooks (6 g_videoParamComb loads + 2 MP4 header heights + 2 CalcCodecLevel heights)
-    for va, sym, exp_hex in (
-        (0x0ced30, 'mpr_og_comb_x0',       '002845f9'),
-        (0x0d2e38, 'mpr_og_comb_x24',      '182b45f9'),
-        (0x0d3118, 'mpr_og_comb_x24',      '182b45f9'),
-        (0x0d70ec, 'mpr_og_comb_x0',       '002845f9'),
-        (0x0d7728, 'mpr_og_comb_x1',       '212845f9'),
-        (0x0dc420, 'mpr_og_comb_x25',      '392b45f9'),
-        (0x222a34, 'mpr_og_mp4_height',    '060e8152'),
-        (0x222a80, 'mpr_og_mp4_height',    '060e8152'),
-        (0x2225e4, 'mpr_og_codec_level_h', '20504079'),
-        (0x222748, 'mpr_og_codec_level_h', '20504079'),
+    # Ver. 4.19 Dynamic 3:2 Open Gate & 2.35:1 hooks (6 g_videoParamComb + 2 MP4 heights + 2 CalcCodecLevel + 2 XML sidecar)
+    for va, sym, link_b, exp_hex in (
+        (0x0ced30, 'mpr_og_comb_x0',       True,  '002845f9'),
+        (0x0d2e38, 'mpr_og_comb_x24',      True,  '182b45f9'),
+        (0x0d3118, 'mpr_og_comb_x24',      True,  '182b45f9'),
+        (0x0d70ec, 'mpr_og_comb_x0',       True,  '002845f9'),
+        (0x0d7728, 'mpr_og_comb_x1',       True,  '212845f9'),
+        (0x0dc420, 'mpr_og_comb_x25',      True,  '392b45f9'),
+        (0x222a34, 'mpr_og_mp4_height',    True,  '060e8152'),
+        (0x222a80, 'mpr_og_mp4_height',    True,  '060e8152'),
+        (0x2225e4, 'mpr_og_codec_level_h', True,  '20504079'),
+        (0x222748, 'mpr_og_codec_level_h', True,  '20504079'),
+        (0x252e40, 'mpr_og_xml_init',      False, '80be4079'),
+        (0x247638, 'mpr_og_xml_aspect',    False, 'fd7bbea9'),
     ):
-        edit(offset(va), branch(va, symbols[sym], link=True), bytes.fromhex(exp_hex))
+        edit(offset(va), branch(va, symbols[sym], link=link_b), bytes.fromhex(exp_hex))
     names = {'PT_LOAD': 1, 'PT_DYNAMIC': 2, 'PT_GNU_EH_FRAME': 0x6474e550,
              'PT_GNU_STACK': 0x6474e551, 'PT_GNU_RELRO': 0x6474e552, 'PT_PHDR': 6}
 

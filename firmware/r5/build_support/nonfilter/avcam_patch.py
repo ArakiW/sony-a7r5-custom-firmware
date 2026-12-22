@@ -80,10 +80,10 @@ def patch_avcam(raw,output):
     edit(0x2047d0,branch(0x2047d0,symbols['aspect_avcam_raw_develop'],True))
     edit(0x200734,branch(0x200734,symbols['aspect_avcam_heif_entry']))
     edit(0x1f9970,branch(0x1f9970,symbols['aspect_avcam_heif_request'])+bytes.fromhex('1f2003d5'))
-    # Ver. 4.18 Dynamic 3:2 Open Gate (3840x2560) hooks — stock 16:9 4K & 8K untouched!
-    # A3-clip: repurpose unused 8192x4320 row 1 (0x38adec) -> 3840x2560 code 23 (stock 8K row 2 @ 0x38adfc untouched)
-    assert image[0x38adec:0x38adec+12]==bytes.fromhex('00200000e010000003000000')
-    edit(0x38adec,bytes.fromhex('000f0000000a000017000000'))
+    # Ver. 4.19 Dynamic 3:2 Open Gate (3840x2560) & Native 2.35:1 (3840x1632) hooks — stock 16:9 4K & 8K untouched!
+    # Clip format hook at 0x197280 maps 3840x2560 & 3840x1632 -> 2160 (stock row 5 code 23), keeping clip table 100% stock.
+    assert image[0x197280:0x197284]==bytes.fromhex('6c464179')
+    edit(0x197280,branch(0x197280,symbols['avcam_og_clip_hook'],True))
     assert image[0x21b510:0x21b514]==bytes.fromhex('1f0308eb')
     edit(0x21b510,branch(0x21b510,symbols['avcam_og_unit_hook'],True))
     assert image[0x22323c:0x223240]==bytes.fromhex('71164079')

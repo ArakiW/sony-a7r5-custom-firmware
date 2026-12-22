@@ -342,9 +342,9 @@
     {
       "slot": 1602,
       "mid": 1602,
-      "zh": "3:2 Open Gate",
-      "en": "3:2 Full-Frame Open Gate",
-      "short": "OG32",
+      "zh": "视频原生画幅 (3:2 / 2.35:1)",
+      "en": "Native Video Aspect (3:2 OG / 2.35:1)",
+      "short": "OG/235",
       "group": "魔改独家功能",
       "custom": true,
       "still": true,

@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-/* Ver. 4.18 Video + Burst Control Protocol (AP <-> CP over 0xE7 IPC, and eMMC VIDBST.BIN) */
+/* Ver. 4.19 Video + Burst Control Protocol (AP <-> CP over 0xE7 IPC, and eMMC VIDBST.BIN) */
 #define VIDB_MAGIC            0x42444956u /* "VIDB" little-endian */
 #define VIDB_VERSION          1u
 
@@ -14,7 +14,7 @@
 
 #define VIDB_F_RAW_BIT        (1u << 0)   /* Apply raw_bit_mode (0..2) */
 #define VIDB_F_BURST_BOOST    (1u << 1)   /* Apply elec_burst_boost (0..1) */
-#define VIDB_F_OPENGATE       (1u << 2)   /* Apply og_enable (0..1) */
+#define VIDB_F_OPENGATE       (1u << 2)   /* Apply og_enable (0..2) */
 #define VIDB_F_ALL            0x07u
 
 /* RAW Bit-Depth Mode (0x0643) */
@@ -28,10 +28,11 @@
 #define VIDB_BURST_ELEC_BOOST 1u          /* Lift Elec Hi+ APS-C & 12-bit caps (Mech locked <=10fps) */
 #define VIDB_BURST_COUNT      2u
 
-/* Open Gate 3:2 (0x0642) */
-#define VIDB_OG_OFF           0u          /* Stock 16:9 4K & 8K */
+/* Native Video Aspect / Open Gate (0x0642) */
+#define VIDB_OG_OFF           0u          /* Stock 16:9 4K (3840x2160) & 8K */
 #define VIDB_OG_ON            1u          /* 3:2 Full-Frame Open Gate 3840x2560 (24/25/30p) */
-#define VIDB_OG_COUNT         2u
+#define VIDB_OG_W235          2u          /* 2.35:1 Native Widescreen 3840x1632 (24/25/30/50/60p) */
+#define VIDB_OG_COUNT         3u
 
 /* Anamorphic De-Squeeze Display (0x0645) */
 #define VIDB_DSQ_OFF          0u          /* 3:2 / Off */

@@ -888,11 +888,12 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
     uint32_t do_crop = 0u;
 
     if (exec_mode == CP_EXEC_MODE_MOVIE_EE || exec_mode == CP_EXEC_MODE_MOVIE_REC) {
-        /* Movie / S&Q EE & REC: strictly block GFW+0xcc & ASP1; output 3:2 when Open Gate active, else 16:9. */
+        /* Movie / S&Q EE & REC: strictly block GFW+0xcc & ASP1; match 3:2 OG / 2.35:1 Native / 16:9 Stock. */
         s->last_aspect = 0u;
-        aspect_id = (__atomic_load_n(&s->og_active, __ATOMIC_ACQUIRE) != 0u)
+        uint8_t og_m = __atomic_load_n(&s->og_active, __ATOMIC_ACQUIRE);
+        aspect_id = (og_m == VIDB_OG_ON)
             ? (uint8_t)WFM2_ASPECT_3_2
-            : (uint8_t)WFM2_ASPECT_16_9;
+            : ((og_m == VIDB_OG_W235) ? (uint8_t)WFM2_ASPECT_2_39 : (uint8_t)WFM2_ASPECT_16_9);
         do_crop = 1u;
     } else if (exec_mode == CP_EXEC_MODE_STILL_EE) {
         uint32_t gfw_aspect = *(const volatile uint32_t *)(uintptr_t)CP_GFW_ASPECT_VA;
