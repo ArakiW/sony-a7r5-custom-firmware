@@ -68,7 +68,7 @@ static void initialize(void){
  put32(d,0x54,R5_FILTER_ROW_COUNT);putptr(d,0x58,r5_filter_menu_rows);
  /* Native Fn assignment/settings use the static image at +0x60, separately
   * from the current-row image query. Reuse Creative Look's original default. */
- put32(d,0x60,0x02002290u);put32(d,0x64,0x39fcu);
+ put32(d,0x60,0x02001e70u);put32(d,0x64,0x39fcu);
  putptr(d,0x70,(const void *)yes);
  putptr(d,0x78,(const void *)r5_filter_menu_selected);
  putptr(d,0x80,(const void *)r5_filter_menu_select);

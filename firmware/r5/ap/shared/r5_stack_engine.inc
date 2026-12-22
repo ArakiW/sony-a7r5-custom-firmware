@@ -1766,11 +1766,11 @@ static void ps_write_jpeg_headers(sjenc *enc, uint32_t w, uint32_t h, uint16_t o
  t[34] = 0x10; t[35] = 0x01; t[36] = 2; t[38] = 10; t[42] = 80;
  /* Tag 3: Orientation (inline short) */
  t[46] = 0x12; t[47] = 0x01; t[48] = 3; t[50] = 1; t[54] = (uint8_t)(orient >= 1u && orient <= 8u ? orient : 1u);
- /* Tag 4: Software "R5-PXSHIFT-4.16" @ +92 (16 bytes) */
+ /* Tag 4: Software "R5-PXSHIFT-4.17" @ +92 (16 bytes) */
  t[58] = 0x31; t[59] = 0x01; t[60] = 2; t[62] = 16; t[66] = 92;
  u_copy(t + 74, "SONY", 5);
  u_copy(t + 80, "ILCE-7RM5", 10);
- u_copy(t + 92, "R5-PXSHIFT-4.16", 16);
+ u_copy(t + 92, "R5-PXSHIFT-4.17", 16);
  sj_bytes(enc, app1, 166);
  {
   uint8_t dqt[69]; dqt[0] = 0xff; dqt[1] = 0xdb; wr16be(dqt + 2, 67);

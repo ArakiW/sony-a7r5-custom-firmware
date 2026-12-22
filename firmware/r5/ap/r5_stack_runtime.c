@@ -190,7 +190,7 @@ static unsigned ret_yes(void) { return 1u; }
 
 static void init_one_stack_menu(unsigned char *d, unsigned char (*rows)[0x80], struct stack_pair *rpairs,
                                 uint32_t mid, uint32_t rfirst, uint32_t rcount,
-                                uint32_t title_res, uint32_t name_res, uint32_t help_res,
+                                uint32_t title_res, uint32_t name_res, uint32_t help_res, uint32_t icon_id,
                                 unsigned (*get_fn)(void), int (*set_fn)(unsigned), int (*blk_fn)(void),
                                 struct stack_pair *mpair) {
  bcopy_m(d, r5_native_menu_template, 0xc0);
@@ -201,7 +201,7 @@ static void init_one_stack_menu(unsigned char *d, unsigned char (*rows)[0x80], s
  put32_m(d, 0x20, 0x2edu); put32_m(d, 0x24, 0xd4u);
  put32_m(d, 0x54, rcount);
  putptr_m(d, 0x58, rows);
- put32_m(d, 0x60, 0x02002290u);
+ put32_m(d, 0x60, icon_id);
  put32_m(d, 0x64, 0x39fcu);
  putptr_m(d, 0x70, (const void *)ret_yes);
  putptr_m(d, 0x78, (const void *)get_fn);
@@ -237,12 +237,12 @@ static void stack_menus_init(void) {
  if (LOAD(&g_menus_init)) return;
  init_one_stack_menu(r5_fstack_menu_descriptor, g_fs_rows, g_fs_row_pairs,
                      R5_FSTACK_MENU_ID, R5_FSTACK_ROW_FIRST, R5_FSTACK_ROW_COUNT,
-                     R5_FSTACK_TITLE_RESOURCE, R5_FSTACK_NAME_RESOURCE, R5_FSTACK_HELP_RESOURCE,
+                     R5_FSTACK_TITLE_RESOURCE, R5_FSTACK_NAME_RESOURCE, R5_FSTACK_HELP_RESOURCE, 0x02001e74u,
                      r5_stack_fstack_selected, r5_stack_fstack_commit, r5_fstack_menu_blocked,
                      &g_menu_pairs[0]);
  init_one_stack_menu(r5_pxshift_menu_descriptor, g_ps_rows, g_ps_row_pairs,
                      R5_PXSHIFT_MENU_ID, R5_PXSHIFT_ROW_FIRST, R5_PXSHIFT_ROW_COUNT,
-                     R5_PXSHIFT_TITLE_RESOURCE, R5_PXSHIFT_NAME_RESOURCE, R5_PXSHIFT_HELP_RESOURCE,
+                     R5_PXSHIFT_TITLE_RESOURCE, R5_PXSHIFT_NAME_RESOURCE, R5_PXSHIFT_HELP_RESOURCE, 0x02001e75u,
                      r5_stack_pxshift_selected, r5_stack_pxshift_commit, r5_pxshift_menu_blocked,
                      &g_menu_pairs[1]);
  STORE(&g_menus_init, 1u);

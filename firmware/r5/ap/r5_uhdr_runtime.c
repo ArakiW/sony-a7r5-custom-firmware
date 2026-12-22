@@ -325,7 +325,7 @@ static void menu_init(void) {
  put32_d(d, 0x24, 0xd4u);
  put32_d(d, 0x54, R5_UHDR_ROW_COUNT);
  putptr_d(d, 0x58, g_rows);
- put32_d(d, 0x60, 0x02002290u);
+ put32_d(d, 0x60, 0x02001e71u);
  put32_d(d, 0x64, 0x39fcu);
  putptr_d(d, 0x70, (const void *)ret_yes);
  putptr_d(d, 0x78, (const void *)r5_uhdr_menu_selected);
@@ -785,7 +785,7 @@ static void *r5_uhdr_thread_main(void *arg) {
       LOAD(&g_mode), hwm_dir[s], hwm_file[s], LOAD(&g_badge_cnt),
       r5_stack_fstack_mode(), r5_stack_pxshift_mode()
      };
-     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_416", 0, 0, bv, 6)) {
+     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_417", 0, 0, bv, 6)) {
       boot_logged_mask |= dbit;
      }
     } else if (dbit) {

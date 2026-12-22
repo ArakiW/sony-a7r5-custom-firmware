@@ -243,7 +243,7 @@ static void menu_init(void) {
     put32_d(d, 0x24, 0x0d4u);
     put32_d(d, 0x54, R5_LENSWB_ROW_COUNT);
     putptr_d(d, 0x58, g_rows);
-    put32_d(d, 0x60, 0x02002290u);
+    put32_d(d, 0x60, 0x02001e79u);
     put32_d(d, 0x64, 0x39fcu);
     putptr_d(d, 0x70, (const void *)ret_yes);
     putptr_d(d, 0x78, (const void *)r5_lenswb_menu_selected);

@@ -381,15 +381,15 @@ static void pro_menus_init(void) {
  if (LOAD(&g_menus_init)) return;
  init_one_menu(r5_rf_menu_descriptor, g_rf_rows, g_rf_row_pairs, &g_menu_pairs[0],
                R5_RF_MENU_ID, R5_RF_ROW_FIRST, R5_RF_ROW_COUNT,
-               R5_RF_TITLE_RESOURCE, R5_RF_NAME_RESOURCE, R5_RF_HELP_RESOURCE, 0x02002290u,
+               R5_RF_TITLE_RESOURCE, R5_RF_NAME_RESOURCE, R5_RF_HELP_RESOURCE, 0x02001e73u,
                (const void *)rf_selected, (const void *)rf_commit, (const void *)ret_no);
  init_one_menu(r5_spot_menu_descriptor, g_spot_rows, g_spot_row_pairs, &g_menu_pairs[1],
                R5_SPOT_MENU_ID, R5_SPOT_ROW_FIRST, R5_SPOT_ROW_COUNT,
-               R5_SPOT_TITLE_RESOURCE, R5_SPOT_NAME_RESOURCE, R5_SPOT_HELP_RESOURCE, 0x02002290u,
+               R5_SPOT_TITLE_RESOURCE, R5_SPOT_NAME_RESOURCE, R5_SPOT_HELP_RESOURCE, 0x02001e76u,
                (const void *)spot_selected, (const void *)spot_commit, (const void *)ret_no);
  init_one_menu(r5_mexp_menu_descriptor, g_mexp_rows, g_mexp_row_pairs, &g_menu_pairs[2],
                R5_MEXP_MENU_ID, R5_MEXP_ROW_FIRST, R5_MEXP_ROW_COUNT,
-               R5_MEXP_TITLE_RESOURCE, R5_MEXP_NAME_RESOURCE, R5_MEXP_HELP_RESOURCE, 0x02002290u,
+               R5_MEXP_TITLE_RESOURCE, R5_MEXP_NAME_RESOURCE, R5_MEXP_HELP_RESOURCE, 0x02001e72u,
                (const void *)mexp_selected, (const void *)mexp_commit, (const void *)r5_mexp_menu_blocked);
  STORE(&g_menus_init, 1u);
 }

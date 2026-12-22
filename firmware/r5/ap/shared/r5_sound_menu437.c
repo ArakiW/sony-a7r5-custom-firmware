@@ -54,14 +54,14 @@ unsigned r5sound_menu_row_available(unsigned id){
  n=id-R5FOCUS_VOLUME_ROW_FIRST;if(n<R5FOCUS_VOLUME_ROW_COUNT)return !r5focus_volume_blocked();
  n=id-R5FOCUS_ROW_FIRST;return n<R5FOCUS_ROW_COUNT&&n<=count();
 }
-static void table(unsigned char *d,unsigned char rows[][0x80],struct pair *pairs,unsigned first,unsigned names,unsigned title,unsigned help,unsigned total,const void *get,const void *stage,const void *commit,const void *blocked){
+static void table(unsigned char *d,unsigned char rows[][0x80],struct pair *pairs,unsigned first,unsigned names,unsigned title,unsigned help,unsigned icon,unsigned total,const void *get,const void *stage,const void *commit,const void *blocked){
  copy(d,r5_native_menu_template,0xc0);
  put32(d,0,title);put32(d,4,~0u);put32(d,8,~0u);
  put32(d,0x0c,help);put32(d,0x10,~0u);
  put32(d,0x18,0x20000001u);put32(d,0x1c,0x20000001u);
  put32(d,0x20,0x2edu);put32(d,0x24,0x0d4u);
  put32(d,0x54,total);putptr(d,0x58,rows);
- put32(d,0x60,0x020048ebu);put32(d,0x64,0x39fcu);
+ put32(d,0x60,icon);put32(d,0x64,0x39fcu);
  putptr(d,0x70,(const void *)yes);putptr(d,0x78,get);
  putptr(d,0x80,stage);putptr(d,0x88,commit);
  putptr(d,0x90,0);putptr(d,0x98,0);putptr(d,0xa0,0);putptr(d,0xa8,blocked);putptr(d,0xb0,0);
@@ -78,10 +78,10 @@ static void table(unsigned char *d,unsigned char rows[][0x80],struct pair *pairs
 }
 static void initialize(void){
  if(__atomic_load_n(&initialized,__ATOMIC_ACQUIRE))return;
- table(r5sound_menu_descriptor,r5sound_menu_rows,row_pairs,R5SOUND_ROW_FIRST,R5SOUND_NAME_RESOURCE,R5SOUND_TITLE_RESOURCE,R5SOUND_HELP_RESOURCE,R5SOUND_ROW_COUNT,(const void*)r5sound_menu_selected,(const void*)r5sound_menu_stage,(const void*)r5sound_menu_commit,(const void*)no);
- table(r5sound_volume_descriptor,volume_rows,volume_pairs,R5SOUND_VOLUME_ROW_FIRST,R5SOUND_VOLUME_NAME_RESOURCE,R5SOUND_VOLUME_TITLE_RESOURCE,R5SOUND_VOLUME_HELP_RESOURCE,R5SOUND_VOLUME_ROW_COUNT,(const void*)r5sound_volume_menu_get,(const void*)r5sound_volume_menu_stage,(const void*)r5sound_volume_menu_commit,(const void*)r5sound_volume_blocked);
- table(r5focus_menu_descriptor,r5focus_menu_rows,focus_row_pairs,R5FOCUS_ROW_FIRST,R5FOCUS_NAME_RESOURCE,R5FOCUS_TITLE_RESOURCE,R5FOCUS_HELP_RESOURCE,R5FOCUS_ROW_COUNT,(const void*)r5focus_menu_selected,(const void*)r5focus_menu_stage,(const void*)r5focus_menu_commit,(const void*)no);
- table(r5focus_volume_descriptor,focus_volume_rows,focus_volume_pairs,R5FOCUS_VOLUME_ROW_FIRST,R5FOCUS_VOLUME_NAME_RESOURCE,R5FOCUS_VOLUME_TITLE_RESOURCE,R5FOCUS_VOLUME_HELP_RESOURCE,R5FOCUS_VOLUME_ROW_COUNT,(const void*)r5focus_volume_menu_get,(const void*)r5focus_volume_menu_stage,(const void*)r5focus_volume_menu_commit,(const void*)r5focus_volume_blocked);
+ table(r5sound_menu_descriptor,r5sound_menu_rows,row_pairs,R5SOUND_ROW_FIRST,R5SOUND_NAME_RESOURCE,R5SOUND_TITLE_RESOURCE,R5SOUND_HELP_RESOURCE,0x02001e7au,R5SOUND_ROW_COUNT,(const void*)r5sound_menu_selected,(const void*)r5sound_menu_stage,(const void*)r5sound_menu_commit,(const void*)no);
+ table(r5sound_volume_descriptor,volume_rows,volume_pairs,R5SOUND_VOLUME_ROW_FIRST,R5SOUND_VOLUME_NAME_RESOURCE,R5SOUND_VOLUME_TITLE_RESOURCE,R5SOUND_VOLUME_HELP_RESOURCE,0x02001e7au,R5SOUND_VOLUME_ROW_COUNT,(const void*)r5sound_volume_menu_get,(const void*)r5sound_volume_menu_stage,(const void*)r5sound_volume_menu_commit,(const void*)r5sound_volume_blocked);
+ table(r5focus_menu_descriptor,r5focus_menu_rows,focus_row_pairs,R5FOCUS_ROW_FIRST,R5FOCUS_NAME_RESOURCE,R5FOCUS_TITLE_RESOURCE,R5FOCUS_HELP_RESOURCE,0x02001e7bu,R5FOCUS_ROW_COUNT,(const void*)r5focus_menu_selected,(const void*)r5focus_menu_stage,(const void*)r5focus_menu_commit,(const void*)no);
+ table(r5focus_volume_descriptor,focus_volume_rows,focus_volume_pairs,R5FOCUS_VOLUME_ROW_FIRST,R5FOCUS_VOLUME_NAME_RESOURCE,R5FOCUS_VOLUME_TITLE_RESOURCE,R5FOCUS_VOLUME_HELP_RESOURCE,0x02001e7bu,R5FOCUS_VOLUME_ROW_COUNT,(const void*)r5focus_volume_menu_get,(const void*)r5focus_volume_menu_stage,(const void*)r5focus_volume_menu_commit,(const void*)r5focus_volume_blocked);
  menu_pairs[0]=(struct pair){R5SOUND_MENU_ID,r5sound_menu_descriptor};
  menu_pairs[1]=(struct pair){R5SOUND_VOLUME_MENU_ID,r5sound_volume_descriptor};
  menu_pairs[2]=(struct pair){R5FOCUS_MENU_ID,r5focus_menu_descriptor};

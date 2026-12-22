@@ -28,7 +28,7 @@
 | **③ 松下风专业辅助三件套（旁轴亮线 / 像素测光色温表 / 多重曝光叠图）** | ✅ 深度整合进实时取景 GFX 管线（[`r5_pro_tools.c`](firmware/r5/ap/r5_pro_tools.c)、[`ui_draw.c`](firmware/r5/ap/shared/ui_draw.c)）：<br>• **旁轴亮线模式（`0x63c`）**：全画幅取景叠 `1.25x / 1.5x / 2.0x` 亮线框或半透明暗边遮罩（实现旁轴框外留白预判），并支持附加 **无损 DCT 裁切直出**（`38MP / 26MP / 15MP`，免重新解码压缩）<br>• **像素测光/色温表（`0x63d`）**：取景中心十字实时测算亮度 `IRE%` 与 CP 原始 Bayer RGB 灰卡色温（`K`）及白平衡 `A/B · G/M` 偏移档位<br>• **多重曝光（叠图）（`0x63e`）**：拍完第 1 张后在取景器叠加 50% 半透明鬼影图辅助构图，拍完第 2 张机内合成至 `SD:/MEXP/`，支持 **平均 / 变亮 (Lighten) / 滤色 (Screen) / 加法 (Additive)** 4 种混合模式 |
 | **④ 自定义对焦合焦音（AF-S / AF-C）+ 独立音量 + 连拍防爆音修复** | ✅ 在声音选项新增 **`自定义对焦音`（`0x639`）** 与 **`自定义对焦音量`（`0x63a`，10%–100%）**，与自定义快门声共用 SD 根目录 `.R5S` 音频库：<br>• CP 侧单页常驻槽位安全隔离，快门声与对焦声互不踩踏<br>• 修复高频连切声音丢音与 16 张高速连拍尾张偶发爆音问题（[`r5_shutter_scheduler.c`](firmware/r5/ap/shared/r5_shutter_scheduler.c)、[`r5_sound_gain.c`](firmware/r5/build_support/cp_aux/r5_sound_gain.c)） |
 | **⑤ 双层强约束与四向自动互斥系统** | ✅ 底层只读读取机身原生设置（驱动模式 / 像素转换 / 文件格式），避免误组合导致写卡异常或算力冲突：<br>• **前置强校验**：未满足格式或驱动模式要求时对应菜单项自动灰显锁定，帮助栏精确提示缺少的前置开关<br>• **四向自动互斥**：开启任一机内合成模块（Ultra HDR / 多重曝光 / 旁轴无损裁切 / 智能景深 / 2.4 亿高像素）时，自动关闭其余冲突合成模块（纯亮线取景框、测光表、声音、滤镜不受限制） |
-| **⑥ 3 页 36 槽触控滑动 Fn 快捷菜单（Ver. 4.16）** | ✅ 原生 Fn 菜单由 12 槽扩展至 **3 页 × 12 槽 = 36 槽**（[`r5_fn_pages.c`](firmware/r5/ap/r5_fn_pages.c)）：<br>• **第 1 页（1–12 槽）**：100% 沿用索尼原厂 NVRAM（冷启动默认回到第 1 页），绝不改动原厂序列化器<br>• **第 2 页（13–24 槽）**：默认预置全部 12 项魔改功能（含波形图槽位 `0x430`，全 12 项统一使用索尼原生 Fn Layer-0 弹窗 `0x0d4`/`0x0d9`）；**第 3 页（25–36 槽）**：预置 12 项经 `0x4a20348`/`0x4a20850` 与 `0x3e44de0` 逐项验证的原生常用拍摄/视频工具；第 2/3 页通过 eMMC `FN3CFG.BIN` v2 原子持久化<br>• **触控左右滑动翻页 + 防误触 + `Trash/C4` 物理键翻页**：在 Fn 界面与 `Fn 菜单设置` 内左右滑动或按 `Trash/C4` 键实时切页（全加锁 APID 通知 + 空槽重激活）；Fn 底栏左下角控件 `[25]` 以原厂字体显示 `Fn 1/3`~`Fn 3/3`（录像时自动保留 `REC`），且自定义画幅遮幅自动沿 Fn 底栏上沿裁切不遮挡底栏提示 |
+| **⑥ 3 页 36 槽触控滑动 Fn 菜单 + 12 枚专属图标 + 网页配置台（Ver. 4.17）** | ✅ 原生 Fn 菜单由 12 槽扩展至 **3 页 × 12 槽 = 36 槽**（[`r5_fn_pages.c`](firmware/r5/ap/r5_fn_pages.c)），并配套 **12 枚专属自定义像素图标** 与 **网页可视化配置台**：<br>• **3 页自由编排 + 冷启动 SD 自动导入（`FN3CFG.BIN` v3）**：配套网页配置台（[`docs/resource-library/`](docs/resource-library/README.md) `#fn` 标签）支持拖拽排列静态/视频共 **72 槽**（含可选「第 1 页覆盖」开关与 0 字节重置），一键下载 `320 B` `FN3CFG.BIN` 放 SD 根目录，冷启动自动导入 eMMC 生效，不改动原厂 NVRAM 序列化器<br>• **12 枚专属 70×60 Fn 图标（`0x02001E70..0x02001E7B`）**：为全部自定义功能绘制独立像素图标（`LUT` 胶片、`UHDR✦`、`2x` 双曝、旁轴亮线框、`FS` 景深叠层、`240M` 像素位移、`IRE` 测光十字、示波波形、`CAL` 校色、`WB` 白平衡、快门 `♪`、`[AF]))` 合焦音），彻底告别重复的 `C-Look` 占位图标<br>• **触控左右滑动翻页 + 防误触 + `Trash/C4` 物理键翻页**：在 Fn 界面与 `Fn 菜单设置` 内左右滑动或按 `Trash/C4` 切页（全加锁 APID 通知 + 空槽重激活）；底栏控件 `[25]` 原厂字体显示 `Fn 1/3`~`Fn 3/3`（录像自动保留 `REC`），自定义画幅遮幅沿 Fn 底栏上沿裁切不遮挡提示 |
 | **⑦ DCL2 v2 LCD 硬件屏幕校色（`0x641` · Ver. 4.14）** | ✅ 移植上游 14 轮实机闭环标定（`ΔE₀₀ = 0.70`）的 `DCL2 v2` 硬件显示校色管线（[`r5_dcal.c`](firmware/r5/ap/r5_dcal.c)、[`wfm2_cp.c`](firmware/r5/waveform/source/wfm2_cp.c)）：<br>• `设置 → 取景器/显示屏` 底部新增 **`屏幕校色`（`0x641`）**，冷启动导入 SD 根目录 800 B [`dcal/DCAL.BIN`](dcal/DCAL.BIN) 并支持开/关实时切换<br>• 6 路 VPH P1 硬件钩子（RGB Gain / 3×3 MTX2 / 49×3 Gamma / 4 象限 YCbCr 色度 / 非线性增强）+ ILI7807 MIPI DSI `0x55` 覆盖；EVF 100% 原厂直通且完整保留像素测光表 |
 | **⑧ 完整继承上游 Hearts-Ace 4.80 全部能力** | ✅ 100% 保留上游基线：<br>• 30 槽自定义滤镜（`R5NATIVE.BIN`）+ FL2/FL3 + Fn 24 槽跨版本保持、实时曝光波形图 V2 + 直方图水平线、6 档自定义画幅与四构图网格横竖屏跟随、A7CR 2.01 AI Auto 自动主体识别、LA-EA5 与副厂镜头 AF 过滤解除、分镜头白平衡校准（`LENSWB.BIN`） |
 
@@ -46,7 +46,7 @@
 | **多帧高像素合成** | `0x640` | `拍摄 → 驱动模式` 列表底部 | 需开启「像素转换多重拍摄」（4 张或 16 张）；支持 4 张 61MP 色彩超采 / 8 张 1.2 亿 / 12 张 1.8 亿 / 16 张 2.4 亿 / 16 张 61MP 双超采 | `SD:/PXSHIFT/`（`RAW+JPG` 可相册直看） |
 | **自定义对焦音 / 音量** | `0x639` / `0x63a` | `设置 → 声音选项` 底部 | SD 根目录放置 `.R5S` 音频冷启动导入 | 机内扬声器实时播放 |
 | **屏幕校色 (DCL2 v2)** | `0x641` | `设置 → 取景器/显示屏` 底部 | SD 根目录放置 800 B `DCAL.BIN` 冷启动导入 | 仅校正 LCD，EVF 100% 原厂直通 |
-| **3 页滑动 Fn 菜单** | — | 拍摄按 `Fn` 或 `设置 → 操作自定义 → Fn 菜单设置` | 左右滑动 LCD 或按 `Trash/C4` 切页（`1/3`~`3/3`） | 第 1 页原厂 NVRAM，第 2/3 页 eMMC `FN3CFG.BIN` |
+| **3 页滑动 Fn 菜单 & 网页配置台** | — | 拍摄按 `Fn` / `Fn 菜单设置` / 网页 `#fn` 配置台 | 左右滑动 LCD 或按 `Trash/C4` 切页（`1/3`~`3/3`）；SD 根目录放置 `FN3CFG.BIN` 冷启动自动导入（0 字节重置默认） | eMMC `FN3CFG.BIN` v3（默认第 1 页读原厂 NVRAM，可选覆盖 3 页） |
 
 ---
 
@@ -206,7 +206,10 @@ clang -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
 | [`firmware/r5/ap/r5_stack_runtime.h`](firmware/r5/ap/r5_stack_runtime.h) / [`.c`](firmware/r5/ap/r5_stack_runtime.c) | 菜单 `0x63f` / `0x640`、原生驱动/像素转换强约束读数、批处理状态机与日志 |
 | [`firmware/r5/ap/r5_pro_tools.h`](firmware/r5/ap/r5_pro_tools.h) / [`.c`](firmware/r5/ap/r5_pro_tools.c) | 旁轴亮线与无损裁切（`0x63c`）、像素测光与灰卡色温表（`0x63d`）、多重曝光鬼影叠图（`0x63e`） |
 | [`firmware/r5/ap/shared/r5_sound_menu437.c`](firmware/r5/ap/shared/r5_sound_menu437.c) · [`r5sound_runtime.c`](firmware/r5/ap/shared/r5sound_runtime.c) | 自定义对焦合焦音（`0x639` / `0x63a`）、独立音量与连拍防爆音状态机 |
-| [`firmware/r5/tests/`](firmware/r5/tests/) | `test_ultrahdr.c`、`test_pro_tools.c`、`test_focus_sound.c` 全量离线 ASan/UBSan 单测 |
+| [`firmware/r5/ap/r5_fn_pages.h`](firmware/r5/ap/r5_fn_pages.h) / [`.c`](firmware/r5/ap/r5_fn_pages.c) | 3 页 36 槽 Fn 菜单、`FN3CFG.BIN` v3 编解码与冷启动 SD 自动导入、71 静态 / 61 视频原生槽位白名单 |
+| [`firmware/r5/build_support/resources/fn_custom_icons.py`](firmware/r5/build_support/resources/fn_custom_icons.py) | 12 枚自定义功能 `70×60` RGBA4444 Fn 图标生成器（`0x02001E70..0x02001E7B`） |
+| [`docs/resource-library/`](docs/resource-library/README.md) | 滤镜 / 快门声 / 3 页 36 槽 Fn 菜单可视化网页配置台（`fn-codec.mjs`、`src/fn-config.jsx`） |
+| [`firmware/r5/tests/`](firmware/r5/tests/) | `test_ultrahdr.c`、`test_pro_tools.c`、`test_focus_sound.c`、`fn_pages.c` 全量离线 ASan/UBSan 单测 |
 
 ---
 

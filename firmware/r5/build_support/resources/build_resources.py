@@ -12,6 +12,7 @@ import hashlib
 import json
 import struct
 import reference_style
+import fn_custom_icons
 
 HERE = Path(__file__).resolve().parent
 RATIOS = ('1.618:1', '2.39:1', '5:4', '1.85:1')
@@ -21,7 +22,8 @@ PLAYBACK_IDS = tuple(range(0x02001E9C, 0x02001E9F))
 UHDR_PLAYBACK_IDS = (0x02001E9F,)
 MEGAPIXEL_IDS = tuple(range(0x02001E8D, 0x02001E90))
 MENU_IMAGE_IDS = tuple(range(0x02001E80, 0x02001E84))
-ALL_IMAGE_IDS = IMAGE_IDS + PLAYBACK_IDS + UHDR_PLAYBACK_IDS + MEGAPIXEL_IDS + MENU_IMAGE_IDS
+FN_CUSTOM_ICON_IDS = fn_custom_icons.FN_CUSTOM_ICON_IDS
+ALL_IMAGE_IDS = IMAGE_IDS + PLAYBACK_IDS + UHDR_PLAYBACK_IDS + MEGAPIXEL_IDS + MENU_IMAGE_IDS + FN_CUSTOM_ICON_IDS
 LENGTHS = tuple(range(3, 17)) + (32, 64)
 
 
@@ -280,6 +282,8 @@ def image_specs(orientation):
                 for rid,label in zip(MEGAPIXEL_IDS,reference_style.MEGAPIXEL_LABELS)]
     entries += [(rid,label,None,76,40,reference_style.menu_pixels(label,"23"))
                 for rid,label in zip(MENU_IMAGE_IDS,RATIOS)]
+    entries += [(rid,label,None,70,60,fn_custom_icons.custom_fn_icon_pixels(key,orientation))
+                for rid,key,label in fn_custom_icons.FN_CUSTOM_ICON_SPECS]
     return entries
 
 

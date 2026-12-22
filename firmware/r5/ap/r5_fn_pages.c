@@ -1,8 +1,8 @@
-/* Ver. 4.16 3-Page (36-Slot) Swipe Fn Menu for Sony ILCE-7RM5 (4.00).
- * Page 1 (slots 1..12) stays 100% in native Sony NVRAM; Pages 2 & 3 (slots 13..36)
- * persist atomically in eMMC FN3CFG.BIN v2 without touching NVRAM serializers.
- * All Page 2/3 entries store Sony Fn Slot Values (verified against 0x4a20348/0x4a20850
- * and 1:1 mapped via 0x3e44de0 -> 0x502a980). */
+/* Ver. 4.17 3-Page (36-Slot) Swipe Fn Menu + Cold-Boot SD Import (FN3CFG.BIN v3).
+ * Supports full 3-page x 12-slot configuration for both Still & Movie via Web Configurator
+ * (FN3CFG.BIN on SD root) without mutating Sony NVRAM serializers.
+ * Every slot value is strictly validated against Sony A7R5 4.00 0x4a20348 (71 Still) and
+ * 0x4a20850 (61 Movie) enabled Fn tables plus custom slots 0x430 & 0x635..0x641. */
 #include "r5_fn_pages.h"
 
 #ifndef R5_FN_HOST_TEST
@@ -11,6 +11,9 @@
 #include "r5_runtime_session.h"
 
 extern void *r5_stage411_dlsym(void *, const char *);
+extern int r5_native_fsys_open(const char *, uint32_t, uint64_t *);
+extern int r5_native_fsys_read(uint64_t, void *, uint64_t, uint64_t *);
+extern int r5_native_fsys_close(uint64_t);
 extern uint32_t *r5_fn_native_still_slots(void);
 extern uint32_t *r5_fn_native_movie_slots(void);
 extern void *r5_fn_native_setting_commit(uint8_t *, const uint32_t *);
@@ -65,8 +68,75 @@ static uint32_t crc32_ieee(const uint8_t *p, size_t n) {
     return ~c;
 }
 
-void r5_fn_default_pages(uint32_t still_p[2][R5_FN_SLOT_COUNT],
-                         uint32_t movie_p[2][R5_FN_SLOT_COUNT]) {
+/* Exact Sony A7R5 4.00 enabled Fn Slot Values from 0x4a20348 (Still, 71) & 0x4a20850 (Movie, 61). */
+static const uint16_t k_still_allowed[71] = {
+    0x008u, 0x021u, 0x0aeu, 0x0b4u, 0x0bcu, 0x0c7u, 0x0c8u, 0x0cau, 0x0f3u, 0x0f4u,
+    0x0f5u, 0x0f6u, 0x12au, 0x132u, 0x13bu, 0x146u, 0x14cu, 0x155u, 0x156u, 0x16bu,
+    0x16eu, 0x170u, 0x181u, 0x182u, 0x186u, 0x187u, 0x188u, 0x189u, 0x18au, 0x18cu,
+    0x18du, 0x1b4u, 0x1b7u, 0x1c3u, 0x1ccu, 0x1cdu, 0x1d0u, 0x1d1u, 0x1d3u, 0x1e0u,
+    0x1e1u, 0x1e5u, 0x1e6u, 0x1e8u, 0x1edu, 0x1eeu, 0x1efu, 0x1f0u, 0x1f4u, 0x1f7u,
+    0x200u, 0x20cu, 0x20du, 0x210u, 0x211u, 0x215u, 0x217u, 0x220u, 0x221u, 0x222u,
+    0x3e8u, 0x3f2u, 0x41bu, 0x41fu, 0x427u, 0x428u, 0x443u, 0x4f6u, 0x4fbu, 0x55fu,
+    0x575u
+};
+
+static const uint16_t k_movie_allowed[61] = {
+    0x022u, 0x04du, 0x0aeu, 0x0bau, 0x0bcu, 0x146u, 0x156u, 0x159u, 0x15bu, 0x16du,
+    0x16eu, 0x170u, 0x181u, 0x182u, 0x186u, 0x187u, 0x188u, 0x189u, 0x197u, 0x1a0u,
+    0x1b4u, 0x1beu, 0x1bfu, 0x1c0u, 0x1c3u, 0x1ccu, 0x1cdu, 0x1e0u, 0x1e1u, 0x1e5u,
+    0x1e6u, 0x1e8u, 0x1edu, 0x1eeu, 0x1efu, 0x1f0u, 0x1fcu, 0x1fdu, 0x200u, 0x20cu,
+    0x20du, 0x210u, 0x211u, 0x215u, 0x217u, 0x218u, 0x220u, 0x221u, 0x222u, 0x3e8u,
+    0x3f2u, 0x41bu, 0x427u, 0x428u, 0x443u, 0x4ebu, 0x4ecu, 0x4efu, 0x4f6u, 0x575u,
+    0x5aau
+};
+
+int r5_fn_slot_allowed(uint32_t slot, int is_movie) {
+    if (slot == 0x430u || (slot >= 0x635u && slot <= 0x641u)) return 1;
+    if (slot > 0xffffu) return 0;
+    const uint16_t *tbl = is_movie ? k_movie_allowed : k_still_allowed;
+    size_t lo = 0u, hi = is_movie ? (sizeof(k_movie_allowed) / sizeof(k_movie_allowed[0]))
+                                  : (sizeof(k_still_allowed) / sizeof(k_still_allowed[0]));
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2u;
+        uint32_t v = tbl[mid];
+        if (v == slot) return 1;
+        if (v < slot) lo = mid + 1u;
+        else hi = mid;
+    }
+    return 0;
+}
+
+void r5_fn_default_pages(uint32_t still_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
+                         uint32_t movie_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT]) {
+    /* Page 1 (slots 1..12): Sony A7R5 factory-style defaults (active only if flags bit0=1). */
+    static const uint32_t k_still_page1[R5_FN_SLOT_COUNT] = {
+        0x4fbu, /* 拍摄模式 */
+        0x1f0u, /* 对焦模式 */
+        0x200u, /* 对焦区域 */
+        0x20cu, /* AF中的被摄体识别 */
+        0x20du, /* 识别目标 */
+        0x1b4u, /* ISO */
+        0x1ccu, /* 测光模式 */
+        0x1d0u, /* 闪光模式 */
+        0x1d1u, /* 闪光补偿 */
+        0x1e0u, /* 白平衡模式 */
+        0x1e5u, /* 动态范围优化 */
+        0x1e6u, /* 创意外观 */
+    };
+    static const uint32_t k_movie_page1[R5_FN_SLOT_COUNT] = {
+        0x1f0u, /* 对焦模式 */
+        0x200u, /* 对焦区域 */
+        0x20cu, /* AF中的被摄体识别 */
+        0x20du, /* 识别目标 */
+        0x1fcu, /* AF过渡速度 */
+        0x1fdu, /* AF摄体转移敏度 */
+        0x1b4u, /* ISO */
+        0x1ccu, /* 测光模式 */
+        0x1e0u, /* 白平衡模式 */
+        0x1e6u, /* 创意外观 */
+        0x16du, /* SteadyShot */
+        0x159u, /* 录音音量 */
+    };
     /* Page 2 (slots 13..24): all 12 custom firmware features (Fn Slot Values!) */
     static const uint32_t k_page2[R5_FN_SLOT_COUNT] = {
         0x635u, /* 自定义滤镜 */
@@ -82,61 +152,64 @@ void r5_fn_default_pages(uint32_t still_p[2][R5_FN_SLOT_COUNT],
         0x636u, /* 自定义快门音 */
         0x639u, /* 自定义对焦音 */
     };
-    /* Page 3 (slots 25..36): 12 Sony-verified Fn Slot Values (0x4a20348 Still / 0x4a20850 Movie,
-     * every entry 1:1 mapped via 0x3e44de0 -> 0x502a980 with valid icon/rows/get). */
+    /* Page 3 (slots 25..36): 12 Sony-verified Fn Slot Values */
     static const uint32_t k_still_page3[R5_FN_SLOT_COUNT] = {
-        0x021u, /* 纵横比 (MID 0x021) */
-        0x0aeu, /* APS-C S35 拍摄 (MID 0x0af) */
-        0x146u, /* 静音模式 (MID 0x147) */
-        0x155u, /* 防闪烁拍摄 (MID 0x158) */
-        0x13bu, /* 像素转换多重拍摄 (MID 0x13c) */
-        0x132u, /* 间隔拍摄 (MID 0x133) */
-        0x188u, /* 网格线显示 (MID 0x193) */
-        0x1eeu, /* 斑马线显示 (MID 0x1fa) */
-        0x220u, /* 峰值显示 (MID 0x22c) */
-        0x1b7u, /* ISO AUTO 最小速度 (MID 0x1c3) */
-        0x1e1u, /* AWB 优先级设置 (MID 0x1ed) */
-        0x18cu, /* 实时取景显示 (MID 0x197) */
+        0x021u, /* 纵横比 */
+        0x0aeu, /* APS-C S35 拍摄 */
+        0x146u, /* 静音模式 */
+        0x155u, /* 防闪烁拍摄 */
+        0x13bu, /* 像素转换多重拍摄 */
+        0x132u, /* 间隔拍摄 */
+        0x188u, /* 网格线显示 */
+        0x1eeu, /* 斑马线显示 */
+        0x220u, /* 峰值显示 */
+        0x1b7u, /* ISO AUTO 最小速度 */
+        0x1e1u, /* AWB 优先级设置 */
+        0x18cu, /* 实时取景显示 */
     };
     static const uint32_t k_movie_page3[R5_FN_SLOT_COUNT] = {
-        0x022u, /* 文件格式 (MID 0x022) */
-        0x0aeu, /* APS-C S35 拍摄 (MID 0x0af) */
-        0x0bau, /* 呼吸补偿 (MID 0x0bb) */
-        0x156u, /* 可变快门 (MID 0x159) */
-        0x159u, /* 录音音量 (MID 0x15c) */
-        0x15bu, /* 减少风噪声 (MID 0x15e) */
-        0x16eu, /* SteadyShot 调整 (MID 0x171) */
-        0x188u, /* 网格线显示 (MID 0x193) */
-        0x197u, /* 标记显示 (MID 0x1a2) */
-        0x1eeu, /* 斑马线显示 (MID 0x1fa) */
-        0x218u, /* 焦点图 (MID 0x224) */
-        0x427u, /* Gamma 显示辅助 (MID 0x43a) */
+        0x022u, /* 文件格式 */
+        0x0aeu, /* APS-C S35 拍摄 */
+        0x0bau, /* 呼吸补偿 */
+        0x156u, /* 可变快门 */
+        0x159u, /* 录音音量 */
+        0x15bu, /* 减少风噪声 */
+        0x16eu, /* SteadyShot 调整 */
+        0x188u, /* 网格线显示 */
+        0x197u, /* 标记显示 */
+        0x1eeu, /* 斑马线显示 */
+        0x218u, /* 焦点图 */
+        0x427u, /* Gamma 显示辅助 */
     };
     for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
-        still_p[0][i] = k_page2[i];
-        movie_p[0][i] = k_page2[i];
-        still_p[1][i] = k_still_page3[i];
-        movie_p[1][i] = k_movie_page3[i];
+        still_p[0][i] = k_still_page1[i];
+        movie_p[0][i] = k_movie_page1[i];
+        still_p[1][i] = k_page2[i];
+        movie_p[1][i] = k_page2[i];
+        still_p[2][i] = k_still_page3[i];
+        movie_p[2][i] = k_movie_page3[i];
     }
 }
 
 void r5_fn_encode_cfg(uint32_t page,
-                      const uint32_t still_p[2][R5_FN_SLOT_COUNT],
-                      const uint32_t movie_p[2][R5_FN_SLOT_COUNT],
+                      uint32_t flags,
+                      const uint32_t still_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
+                      const uint32_t movie_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
                       uint8_t out[R5_FN_CFG_SIZE]) {
     for (size_t i = 0; i < R5_FN_CFG_SIZE; i++) out[i] = 0u;
     put32_le(out + 0u,  R5_FN_CFG_MAGIC);
     put32_le(out + 4u,  R5_FN_CFG_VER);
     put32_le(out + 8u,  R5_FN_CFG_SIZE);
     put32_le(out + 16u, (page < R5_FN_PAGE_COUNT) ? page : 0u);
+    put32_le(out + 20u, flags & R5_FN_CFG_FLAG_VALID_MASK);
     size_t off = 32u;
-    for (unsigned p = 0; p < 2u; p++) {
+    for (unsigned p = 0; p < R5_FN_PAGE_COUNT; p++) {
         for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
             put32_le(out + off, still_p[p][i]);
             off += 4u;
         }
     }
-    for (unsigned p = 0; p < 2u; p++) {
+    for (unsigned p = 0; p < R5_FN_PAGE_COUNT; p++) {
         for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
             put32_le(out + off, movie_p[p][i]);
             off += 4u;
@@ -145,44 +218,76 @@ void r5_fn_encode_cfg(uint32_t page,
     put32_le(out + 12u, crc32_ieee(out + 16u, R5_FN_CFG_SIZE - 16u));
 }
 
-static int valid_mid(uint32_t m) {
-    /* Reject obviously corrupt values while allowing all stock & private MIDs (incl. 0x575 empty). */
-    return m != 0u && m <= 0x02000000u;
-}
-
-int r5_fn_decode_cfg(const uint8_t in[R5_FN_CFG_SIZE],
+int r5_fn_decode_cfg(const uint8_t *in,
+                     size_t len,
                      uint32_t *out_page,
-                     uint32_t still_p[2][R5_FN_SLOT_COUNT],
-                     uint32_t movie_p[2][R5_FN_SLOT_COUNT]) {
-    if (!in || !out_page || !still_p || !movie_p) return -1;
-    if (get32_le(in + 0u) != R5_FN_CFG_MAGIC) return -1;
-    if (get32_le(in + 4u) != R5_FN_CFG_VER) return -1;
-    if (get32_le(in + 8u) != R5_FN_CFG_SIZE) return -1;
-    if (get32_le(in + 12u) != crc32_ieee(in + 16u, R5_FN_CFG_SIZE - 16u)) return -1;
-    uint32_t pg = get32_le(in + 16u);
-    if (pg >= R5_FN_PAGE_COUNT) return -1;
+                     uint32_t *out_flags,
+                     uint32_t still_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
+                     uint32_t movie_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT]) {
+    if (!in || !out_page || !out_flags || !still_p || !movie_p) return -1;
+    if (len < 32u || get32_le(in + 0u) != R5_FN_CFG_MAGIC) return -1;
 
-    uint32_t tmp_s[2][R5_FN_SLOT_COUNT];
-    uint32_t tmp_m[2][R5_FN_SLOT_COUNT];
-    size_t off = 32u;
-    for (unsigned p = 0; p < 2u; p++) {
-        for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
-            uint32_t v = get32_le(in + off);
-            if (!valid_mid(v)) return -1;
-            tmp_s[p][i] = v;
-            off += 4u;
+    uint32_t ver = get32_le(in + 4u);
+    uint32_t sz  = get32_le(in + 8u);
+    uint32_t tmp_s[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT];
+    uint32_t tmp_m[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT];
+    r5_fn_default_pages(tmp_s, tmp_m);
+
+    if (ver == R5_FN_CFG_VER) {
+        if (len != R5_FN_CFG_SIZE || sz != R5_FN_CFG_SIZE) return -1;
+        if (get32_le(in + 12u) != crc32_ieee(in + 16u, R5_FN_CFG_SIZE - 16u)) return -1;
+        uint32_t pg = get32_le(in + 16u);
+        uint32_t fl = get32_le(in + 20u);
+        if (pg >= R5_FN_PAGE_COUNT || (fl & ~R5_FN_CFG_FLAG_VALID_MASK) != 0u) return -1;
+        size_t off = 32u;
+        for (unsigned p = 0; p < R5_FN_PAGE_COUNT; p++) {
+            for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
+                uint32_t v = get32_le(in + off);
+                if (!r5_fn_slot_allowed(v, 0)) return -1;
+                tmp_s[p][i] = v;
+                off += 4u;
+            }
         }
-    }
-    for (unsigned p = 0; p < 2u; p++) {
-        for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
-            uint32_t v = get32_le(in + off);
-            if (!valid_mid(v)) return -1;
-            tmp_m[p][i] = v;
-            off += 4u;
+        for (unsigned p = 0; p < R5_FN_PAGE_COUNT; p++) {
+            for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
+                uint32_t v = get32_le(in + off);
+                if (!r5_fn_slot_allowed(v, 1)) return -1;
+                tmp_m[p][i] = v;
+                off += 4u;
+            }
         }
+        *out_page = pg;
+        *out_flags = fl;
+    } else if (ver == R5_FN_CFG_V2_VER) {
+        /* Seamless backward migration of Ver. 4.15/4.16 eMMC FN3CFG.BIN (Pages 2 & 3 only). */
+        if (len != R5_FN_CFG_V2_SIZE || sz != R5_FN_CFG_V2_SIZE) return -1;
+        if (get32_le(in + 12u) != crc32_ieee(in + 16u, R5_FN_CFG_V2_SIZE - 16u)) return -1;
+        uint32_t pg = get32_le(in + 16u);
+        if (pg >= R5_FN_PAGE_COUNT) return -1;
+        size_t off = 32u;
+        for (unsigned p = 1u; p < R5_FN_PAGE_COUNT; p++) {
+            for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
+                uint32_t v = get32_le(in + off);
+                if (!r5_fn_slot_allowed(v, 0)) return -1;
+                tmp_s[p][i] = v;
+                off += 4u;
+            }
+        }
+        for (unsigned p = 1u; p < R5_FN_PAGE_COUNT; p++) {
+            for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
+                uint32_t v = get32_le(in + off);
+                if (!r5_fn_slot_allowed(v, 1)) return -1;
+                tmp_m[p][i] = v;
+                off += 4u;
+            }
+        }
+        *out_page = pg;
+        *out_flags = 0u;
+    } else {
+        return -1;
     }
-    *out_page = pg;
-    for (unsigned p = 0; p < 2u; p++) {
+
+    for (unsigned p = 0; p < R5_FN_PAGE_COUNT; p++) {
         for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
             still_p[p][i] = tmp_s[p][i];
             movie_p[p][i] = tmp_m[p][i];
@@ -246,9 +351,10 @@ int r5_fn_swipe_step(struct r5_fn_swipe_state *st, int kind,
 #ifndef R5_FN_HOST_TEST
 
 static uint32_t g_fn_inited;
-static uint32_t g_fn_page; /* 0, 1, 2 */
-static uint32_t g_fn_still[2][R5_FN_SLOT_COUNT];
-static uint32_t g_fn_movie[2][R5_FN_SLOT_COUNT];
+static uint32_t g_fn_page;  /* 0, 1, 2 */
+static uint32_t g_fn_flags; /* bit0: R5_FN_CFG_FLAG_PAGE1_OVERRIDE */
+static uint32_t g_fn_still[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT];
+static uint32_t g_fn_movie[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT];
 static uint32_t g_fn_dirty;
 static uint32_t g_fn_boot_done;
 static uint32_t g_fn_ui_rev;
@@ -262,6 +368,7 @@ static struct r5_fn_swipe_state g_fn_swipe; /* touch-thread-only */
 static void fn_ensure_init(void) {
     if (LOAD(&g_fn_inited)) return;
     r5_fn_default_pages(g_fn_still, g_fn_movie);
+    STORE(&g_fn_flags, 0u);
     STORE(&g_fn_inited, 1u);
 }
 
@@ -379,35 +486,38 @@ void r5_fn_ui_tick(void) {
 uint32_t *r5_fn_still_slots(void) {
     fn_ensure_init();
     uint32_t p = LOAD(&g_fn_page);
-    if (p == 1u || p == 2u) return g_fn_still[p - 1u];
+    if (p == 1u || p == 2u) return g_fn_still[p];
+    if ((LOAD(&g_fn_flags) & R5_FN_CFG_FLAG_PAGE1_OVERRIDE) != 0u) return g_fn_still[0];
     return r5_fn_native_still_slots();
 }
 
 uint32_t *r5_fn_movie_slots(void) {
     fn_ensure_init();
     uint32_t p = LOAD(&g_fn_page);
-    if (p == 1u || p == 2u) return g_fn_movie[p - 1u];
+    if (p == 1u || p == 2u) return g_fn_movie[p];
+    if ((LOAD(&g_fn_flags) & R5_FN_CFG_FLAG_PAGE1_OVERRIDE) != 0u) return g_fn_movie[0];
     return r5_fn_native_movie_slots();
 }
 
-/* Fn菜单设置 commit funnel (0x21e4b24): Page 1 -> Sony NVRAM; Page 2/3 -> RAM + eMMC. */
+/* Fn菜单设置 commit funnel (0x21e4b24): Page 1 NVRAM unless PAGE1_OVERRIDE is active; else RAM+eMMC. */
 void *r5_fn_setting_commit(uint8_t *slot_desc, const uint32_t *new_mid_ptr) {
     fn_ensure_init();
     uint32_t p = LOAD(&g_fn_page);
-    if (p == 0u || !slot_desc || !new_mid_ptr) {
+    if (!slot_desc || !new_mid_ptr || p >= R5_FN_PAGE_COUNT ||
+        (p == 0u && (LOAD(&g_fn_flags) & R5_FN_CFG_FLAG_PAGE1_OVERRIDE) == 0u)) {
         return r5_fn_native_setting_commit(slot_desc, new_mid_ptr);
     }
     uint32_t apid = *(const uint32_t *)(slot_desc + 0x10u);
     uint32_t mid = *new_mid_ptr;
     if (apid >= 0x7adu && apid <= 0x7b8u) {
-        g_fn_still[p - 1u][apid - 0x7adu] = mid;
+        g_fn_still[p][apid - 0x7adu] = mid;
         STORE(&g_fn_dirty, 1u);
         slot_desc[0x14u] = 1u; /* notify UI observers via 0x252d80c */
         slot_desc[0x15u] = 1u; /* skip native NVRAM shadow copy */
         return slot_desc;
     }
     if (apid >= 0x7b9u && apid <= 0x7c4u) {
-        g_fn_movie[p - 1u][apid - 0x7b9u] = mid;
+        g_fn_movie[p][apid - 0x7b9u] = mid;
         STORE(&g_fn_dirty, 1u);
         slot_desc[0x14u] = 1u;
         slot_desc[0x15u] = 1u;
@@ -551,7 +661,7 @@ uint64_t r5_fn_touch_release(void *sys, uint32_t dev, uint32_t btn, const void *
     return r5_fn_native_post_mouse_release(sys, dev, btn, t);
 }
 
-/* eMMC FN3CFG.BIN atomic persistence (worker thread only, zero UI thread IO). */
+/* eMMC FN3CFG.BIN atomic persistence + cold-boot SD import (worker thread only). */
 struct fn_store {
     struct r5_lut_directory dir;
     void (*free_fn)(void *);
@@ -585,8 +695,27 @@ static int fn_emmc_read(struct r5_lut_directory *d, uint8_t buf[R5_FN_CFG_SIZE +
         used += (size_t)got;
     }
     if (d->api.close(fd)) rc = -1;
-    if (rc || used != R5_FN_CFG_SIZE) return -1;
+    if (rc || used > R5_FN_CFG_SIZE) return -1;
     *out_len = used;
+    return 0;
+}
+
+static int fn_emmc_atomic_write(struct r5_lut_directory *d, const uint8_t buf[R5_FN_CFG_SIZE]) {
+    (void)d->api.unlinkat(d->fd, FN_CFG_PENDING, 0);
+    int fd = d->api.openat(d->fd, FN_CFG_PENDING, 0x80c1, 0600);
+    if (fd < 0) return -1;
+    size_t used = 0;
+    int rc = 0;
+    while (used < R5_FN_CFG_SIZE) {
+        intptr_t w = d->api.write(fd, buf + used, R5_FN_CFG_SIZE - used);
+        if (w <= 0 || (size_t)w > R5_FN_CFG_SIZE - used) { rc = -1; break; }
+        used += (size_t)w;
+    }
+    if (!rc && d->api.sync(fd)) rc = -1;
+    if (d->api.close(fd)) rc = -1;
+    if (rc || !r5_session_current()) { (void)d->api.unlinkat(d->fd, FN_CFG_PENDING, 0); return -1; }
+    if (d->api.renameat(d->fd, FN_CFG_PENDING, d->fd, FN_CFG_FILE)) return -1;
+    if (d->api.sync(d->fd)) return -1;
     return 0;
 }
 
@@ -594,50 +723,102 @@ static void fn_emmc_save(void) {
     struct fn_store s = {0};
     uint8_t buf[R5_FN_CFG_SIZE];
     if (fn_store_begin(&s)) return;
-    /* Persist Page 2/3 assignments only; cold boot always opens stock Page 1 (0). */
-    r5_fn_encode_cfg(0u, g_fn_still, g_fn_movie, buf);
-    (void)s.dir.api.unlinkat(s.dir.fd, FN_CFG_PENDING, 0);
-    int fd = s.dir.api.openat(s.dir.fd, FN_CFG_PENDING, 0x80c1, 0600);
-    if (fd >= 0) {
-        size_t used = 0;
-        int rc = 0;
-        while (used < R5_FN_CFG_SIZE) {
-            intptr_t w = s.dir.api.write(fd, buf + used, R5_FN_CFG_SIZE - used);
-            if (w <= 0 || (size_t)w > R5_FN_CFG_SIZE - used) { rc = -1; break; }
-            used += (size_t)w;
-        }
-        if (!rc && s.dir.api.sync(fd)) rc = -1;
-        if (s.dir.api.close(fd)) rc = -1;
-        if (!rc && r5_session_current()) {
-            if (!s.dir.api.renameat(s.dir.fd, FN_CFG_PENDING, s.dir.fd, FN_CFG_FILE)) {
-                (void)s.dir.api.sync(s.dir.fd);
-            }
-        } else {
-            (void)s.dir.api.unlinkat(s.dir.fd, FN_CFG_PENDING, 0);
-        }
-    }
+    r5_fn_encode_cfg(0u, LOAD(&g_fn_flags), g_fn_still, g_fn_movie, buf);
+    (void)fn_emmc_atomic_write(&s.dir, buf);
     fn_store_end(&s);
 }
 
-void r5_fn_boot(void) {
+static void fn_apply_parsed(uint32_t flags,
+                            const uint32_t sp[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
+                            const uint32_t mp[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT]) {
+    for (unsigned p = 0; p < R5_FN_PAGE_COUNT; p++) {
+        for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
+            g_fn_still[p][i] = sp[p][i];
+            g_fn_movie[p][i] = mp[p][i];
+        }
+    }
+    STORE(&g_fn_flags, flags & R5_FN_CFG_FLAG_VALID_MASK);
+    /* Always start cold boot on Page 1 (idx 0) for predictable recovery. */
+    STORE(&g_fn_page, 0u);
+}
+
+/* Cold-boot SD import + eMMC load (mirrors r5_dcal_boot & r5_lenswb_boot).
+ * Root FN3CFG.BIN: valid 320B FN3P v3 overwrites eMMC; 0B resets to defaults;
+ * absent/invalid preserves existing eMMC config. */
+void r5_fn_boot(const uint32_t media_live[2], uint32_t required_mask, int cold) {
     fn_ensure_init();
-    if (LOAD(&g_fn_boot_done) || !r5_session_current()) return;
+    if (!r5_session_current()) return;
+    if (!cold && LOAD(&g_fn_boot_done)) return;
+
+    struct timespec64 { int64_t sec, ns; };
+    int (*sleep_fn)(const struct timespec64 *, struct timespec64 *) =
+        (void *)r5_stage411_dlsym(0, "nanosleep");
+    const struct timespec64 delay = {0, 100000000};
+    uint8_t buf[R5_FN_CFG_SIZE + 1u];
+    uint32_t sp[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT];
+    uint32_t mp[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT];
+    uint32_t pg = 0u, fl = 0u;
+    int imported = 0;
+    uint32_t tried_mask = 0u;
+
+    /* 1. Scan SD slots for root FN3CFG.BIN (0-byte resets defaults, valid v3 overwrites). */
+    for (unsigned wait_tick = 0u; wait_tick < 25u && !imported; wait_tick++) {
+        if (!r5_session_current()) return;
+        for (uint32_t slot = 0; slot < 2u && !imported; slot++) {
+            if (tried_mask & (1u << slot)) continue;
+            uint32_t m = LOAD(&media_live[slot]);
+            if (!(m & 0x80000000u)) continue;
+            tried_mask |= (1u << slot);
+            if (!(m & 0x40000000u)) continue;
+            char drive = (char)(m & 0xffu);
+            if (drive < 'A' || drive > 'Z') continue;
+            char path[16] = "A:/FN3CFG.BIN";
+            path[0] = drive;
+            uint64_t handle = 0;
+            if (r5_native_fsys_open(path, 1u, &handle) != 0) continue;
+            size_t used = 0;
+            int read_ok = 0;
+            for (unsigned calls = 0u; calls < 16u && used < R5_FN_CFG_SIZE + 1u; calls++) {
+                uint64_t req = (uint64_t)((R5_FN_CFG_SIZE + 1u) - used);
+                uint64_t got = 0;
+                if (r5_native_fsys_read(handle, buf + used, req, &got) != 0 || got > req) break;
+                used += (size_t)got;
+                if (got == 0u) { read_ok = 1; break; }
+            }
+            if (r5_native_fsys_close(handle) != 0) read_ok = 0;
+            if (!read_ok || used > R5_FN_CFG_SIZE) continue;
+            if (used == 0u) {
+                /* 0-byte FN3CFG.BIN resets eMMC cleanly back to factory Page 1 + default Pages 2/3. */
+                r5_fn_default_pages(sp, mp);
+                r5_fn_encode_cfg(0u, 0u, sp, mp, buf);
+                used = R5_FN_CFG_SIZE;
+            }
+            if (r5_fn_decode_cfg(buf, used, &pg, &fl, sp, mp) == 0) {
+                /* Always store canonical v3 bytes on eMMC. */
+                r5_fn_encode_cfg(0u, fl, sp, mp, buf);
+                imported = 1;
+            }
+        }
+        if (imported || (required_mask & ~tried_mask) == 0u) break;
+        if (!sleep_fn || wait_tick == 24u || sleep_fn(&delay, 0)) break;
+    }
+
+    /* 2. Publish imported config to eMMC or load existing eMMC FN3CFG.BIN. */
     struct fn_store s = {0};
     if (fn_store_begin(&s) == 0) {
-        uint8_t buf[R5_FN_CFG_SIZE + 1u];
-        size_t len = 0;
-        uint32_t pg = 0u;
-        uint32_t sp[2][R5_FN_SLOT_COUNT], mp[2][R5_FN_SLOT_COUNT];
-        if (fn_emmc_read(&s.dir, buf, &len) == 0 && r5_fn_decode_cfg(buf, &pg, sp, mp) == 0) {
-            for (unsigned p = 0; p < 2u; p++) {
-                for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
-                    g_fn_still[p][i] = sp[p][i];
-                    g_fn_movie[p][i] = mp[p][i];
-                }
+        int loaded = 0;
+        if (imported) {
+            if (fn_emmc_atomic_write(&s.dir, buf) == 0) {
+                fn_apply_parsed(fl, sp, mp);
+                loaded = 1;
             }
-            /* Always start cold boot on stock Page 1 (idx 0) for guaranteed recovery. */
-            (void)pg;
-            STORE(&g_fn_page, 0u);
+        }
+        if (!loaded) {
+            size_t len = 0;
+            if (fn_emmc_read(&s.dir, buf, &len) == 0 &&
+                r5_fn_decode_cfg(buf, len, &pg, &fl, sp, mp) == 0) {
+                fn_apply_parsed(fl, sp, mp);
+            }
         }
         fn_store_end(&s);
         STORE(&g_fn_boot_done, 1u);
