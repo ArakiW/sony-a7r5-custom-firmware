@@ -160,6 +160,57 @@ def main():
     edit(off(0x03f0a6b0), bytes.fromhex('0000000000000101000000010101'), bytes(14), 'mlut_ck_059c_display_lut')
     edit(off(0x03eb0f84), bytes.fromhex('0000000000000101000000010000'), bytes(14), 'mlut_ck_01f5_select_lut')
     edit(off(0x04a23d34), b'\x01\x01\x01\x01', b'\x00\x00\x00\x00', 'mlut_pp_table_pplut1_4')
+    # Ver. 4.26 QOL Trio (ported & verified 1:1 on A7R V 4.00 from Erlla Methods 04 & 13):
+    # (1) 3rd-party battery percentage display (12 local NG reads -> 0) & caution 0x462 suppression (4 local accepted reads -> 1);
+    #     auth source, charging, temperature, and low-battery shutdown protection remain 100% stock.
+    for bva, bold, bnew, btag in (
+        (0x023daf2c, '75804639', '15008052', 'bat_using_pct_0'),
+        (0x023dafbc, '95224139', '15008052', 'bat_using_pct_1'),
+        (0x023db17c, '75804639', '15008052', 'bat_sub_pct_0'),
+        (0x023db1e8, '75204139', '15008052', 'bat_sub_pct_1'),
+        (0x023db44c, '80224139', '00008052', 'bat_total_pct_0'),
+        (0x023db454, '80c24239', '00008052', 'bat_total_pct_1'),
+        (0x023db470, '80224139', '00008052', 'bat_total_pct_2'),
+        (0x023db478, '81c24239', '01008052', 'bat_total_pct_3'),
+        (0x023db4d4, '80224139', '00008052', 'bat_total_pct_4'),
+        (0x023db538, '80224139', '00008052', 'bat_total_pct_5'),
+        (0x023db634, '80224139', '00008052', 'bat_total_pct_6'),
+        (0x023db644, '80c24239', '00008052', 'bat_total_pct_7'),
+        (0x01b6f2f8, '00004039', '20008052', 'bat_caution_using'),
+        (0x01b6f36c, '00004039', '20008052', 'bat_caution_sub'),
+        (0x020c96b8, '1c004039', '3c008052', 'bat_caution_boot_a'),
+        (0x020c9b74, '1b004039', '3b008052', 'bat_caution_boot_b'),
+    ):
+        edit(off(bva), bytes.fromhex(bnew), bytes.fromhex(bold), btag)
+    # (2) Suppress boot NTSC/PAL popup (0x379 / 0x381 in rep_boot_controller::init, 2 sites)
+    for nva, nold, nnew, ntag in (
+        (0x020c9974, '15020034', '10000014', 'popup_ntsc_pal_boot_1'),
+        (0x020c9e80, 'f5010034', '0f000014', 'popup_ntsc_pal_boot_2'),
+    ):
+        edit(off(nva), bytes.fromhex(nnew), bytes.fromhex(nold), ntag)
+    # (3) Suppress XAVC HS 4:2:2 10bit playback environment popup (0x45c -> 0x4cf, 2 branches + 11 getters + 18 .rodata rows)
+    for hva, hold, hnew, htag in (
+        (0x01b0a0b8, 'e1020037', '17000014', 'popup_hs10bit_branch_1'),
+        (0x01b0d044, '41040054', '22000014', 'popup_hs10bit_branch_2'),
+        (0x01c9e780, '818b8052', 'e1998052', 'popup_hs10bit_get_0'),
+        (0x01c9e8c0, '948b8052', 'f4998052', 'popup_hs10bit_get_1'),
+        (0x01c9e9bc, '948b8052', 'f4998052', 'popup_hs10bit_get_2'),
+        (0x01c9e9f8, '808b8052', 'e0998052', 'popup_hs10bit_get_3'),
+        (0x01c9ea44, '808b8052', 'e0998052', 'popup_hs10bit_get_4'),
+        (0x01c9eaa4, '808b8052', 'e0998052', 'popup_hs10bit_get_5'),
+        (0x01c9eaf4, '808b8052', 'e0998052', 'popup_hs10bit_get_6'),
+        (0x01c9eb30, '818b8052', 'e1998052', 'popup_hs10bit_get_7'),
+        (0x01c9eba0, '808b8052', 'e0998052', 'popup_hs10bit_get_8'),
+        (0x01c9ebf0, '808b8052', 'e0998052', 'popup_hs10bit_get_9'),
+        (0x01c9ec2c, '818b8052', 'e1998052', 'popup_hs10bit_get_10'),
+    ):
+        edit(off(hva), bytes.fromhex(hnew), bytes.fromhex(hold), htag)
+    for rva in (
+        0x03fd2598, 0x03fd2698, 0x03fd2898, 0x03fd2998, 0x03fd6d18, 0x03fd6e18,
+        0x03fda798, 0x03fda898, 0x03fdaa98, 0x03fdab98, 0x03fdd798, 0x03fdda18,
+        0x03fddb18, 0x03fe0e98, 0x03fe3498, 0x03fe3598, 0x03fe5e18, 0x03fe5f18,
+    ):
+        edit(off(rva), bytes.fromhex('cf040000'), bytes.fromhex('5c040000'), f'popup_hs10bit_row_{rva:#x}')
     # Preserve native secondary identity for registered private menu IDs (0x635..0x644 excluding removed 0x642).
     at=align(menu_report['final_rx_bytes'],16);wrapper=RX+at;entry=0x1bd2020
     delta=(0x5959000//4096)-((wrapper+28)//4096);assert -(1<<20)<=delta<(1<<20)

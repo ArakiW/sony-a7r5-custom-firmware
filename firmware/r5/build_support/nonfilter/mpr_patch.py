@@ -18,6 +18,7 @@ LINKER = ROOT / 'lib/strict_ap_link.py'
 HOOK = 0x26717c
 RAW_HOOK = 0x26c7ec
 JPEG_METADATA_HOOK = 0x274320
+MEDIA_RATE_INH_BYPASS = 0x105e4c
 PREFIX = 0x200
 
 
@@ -104,6 +105,9 @@ def patch_mpr(raw, output):
     edit(offset(JPEG_METADATA_HOOK),
          branch(JPEG_METADATA_HOOK, symbols['aspect_mpr_jpeg_metadata'], link=True),
          bytes.fromhex('27feff97'))
+    # Ver. 4.26: Bypass video SD/CFexpress card speed-class gate inside RateCheck::GetMediaTransferRateInh
+    # (0x105e4c: cmp w21, #5 -> b #0x105e98), preserving drive-letter & GetMediaInfo mount/card-error checks.
+    edit(offset(MEDIA_RATE_INH_BYPASS), bytes.fromhex('13000014'), bytes.fromhex('bf160071'))
     names = {'PT_LOAD': 1, 'PT_DYNAMIC': 2, 'PT_GNU_EH_FRAME': 0x6474e550,
              'PT_GNU_STACK': 0x6474e551, 'PT_GNU_RELRO': 0x6474e552, 'PT_PHDR': 6}
 
