@@ -39,12 +39,12 @@ def main():
     del raw
     av = module('owner_submit465_avcam', HERE / 'nonfilter/avcam_patch.py')
     av_report = av.patch_avcam(avcam, out / 'avcam')
-    assert av_report['sha256'] == '9f52881913fb6ee302b0fb85aa5051a8f1a08ea4fe0b5524f5825533b96d460b'
+    assert av_report['sha256'] == '18e8b485072d4daa1aaef8b4bf60ba3b4c40cc5b5c52d501f0a1af28964b5365'
     fs = reader(config['stock_nflasha15'].read_bytes())
     mpr = fs.read_inode(fs.walk('/lib/libmpr.so'))
     mp = module('owner_submit465_mpr', HERE / 'nonfilter/mpr_patch.py')
     mp_report = mp.patch_mpr(mpr, out / 'mpr')
-    assert mp_report['sha256'] == '3a0dcababa13ca606d3932deb79aa62215859df32a0c94c43ddbbb07161e67be'
+    assert mp_report['sha256'] == '42340c9c078d6155ce575f88303b9bc61a7db66e1a946486c5109b2dd053cb7f'
     inputs = out / 'resource-inputs'
     inputs.mkdir()
     manifest = json.loads((HERE / 'resources/inputs.json').read_text())

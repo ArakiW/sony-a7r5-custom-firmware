@@ -47,10 +47,12 @@ avcam_og_unit_hook:
     ret
 
 /* Hook at 0x22323c (replaces: ldrh w17, [x19, #0xa]).
- * w15 holds width ([x19, #8]). Stores target_h (0xa00 / 0x660) in og_rw[0]
- * and returns 0x870 for descriptor match; otherwise stores 0 and returns stock w17. */
+ * CRITICAL: x16 (= 0x90 table stride) is LIVE across 0x22323c for 10 subsequent madd/mul insns!
+ * Save/restore x16 cleanly on stack; w15 holds width ([x19, #8]). Stores target_h (0xa00 / 0x660)
+ * in og_rw[0] and returns 0x870 for descriptor match; otherwise stores 0 and returns stock w17. */
 .global avcam_og_desc_hook
 avcam_og_desc_hook:
+    str     x16, [sp, #-16]!
     ldrh    w17, [x19, #0xa]
     adrp    x16, avcam_og_rw_base
     add     x16, x16, :lo12:avcam_og_rw_base
@@ -63,9 +65,11 @@ avcam_og_desc_hook:
 2:
     str     w17, [x16, #0]
     mov     w17, #0x870
-    ret
+    b       3f
 1:
     str     wzr, [x16, #0]
+3:
+    ldr     x16, [sp], #16
     ret
 
 /* Hooks at 0x223484 (HEVC, replaces: str x14, [x9]) and 0x2234e0 (AVC, str x14, [x10]).
@@ -84,11 +88,16 @@ avcam_og_prof_avc:
     add     x16, x16, :lo12:avcam_og_rw_base
     stp     x0, x1, [sp, #-0x20]!
     ldr     w0, [x16, #0]
-    cbz     w0, .Lstock_prof
+    cmp     w0, #0xa00
+    b.eq    1f
+    cmp     w0, #0x660
+    b.ne    .Lstock_prof
+1:
     stp     x2, x3, [sp, #0x10]
     mov     w3, w0
-    /* Toggle slot (0 or 1) at og_rw[4] -> dst = og_rw + 0x40 + slot * 0x100 */
+    /* Toggle slot (strictly 0 or 1, immune to cold-boot DRAM garbage) -> dst = og_rw + 0x40 + slot * 0x100 */
     ldr     w0, [x16, #4]
+    and     w0, w0, #1
     eor     w0, w0, #1
     str     w0, [x16, #4]
     add     x16, x16, #0x40

@@ -108,6 +108,10 @@ def patch_mpr(raw, output):
                      mpr_og_rw_va=rw,
                      mpr_og_comb_va=og_comb_va,
                      mpr_w235_comb_va=w235_comb_va,
+                     mpr_mp4_h1_ret=0x222a38,
+                     mpr_mp4_h2_ret=0x222a84,
+                     mpr_cl_avc1_ret=0x2225e8,
+                     mpr_cl_hvc1_ret=0x22274c,
                      mpr_xml_init_ret=0x252e64,
                      mpr_xml_asp_ret=0x24763c)
     code, data, memory, symbols, relocations, layout = linker.link(
@@ -137,10 +141,10 @@ def patch_mpr(raw, output):
         (0x0d70ec, 'mpr_og_comb_x0',       True,  '002845f9'),
         (0x0d7728, 'mpr_og_comb_x1',       True,  '212845f9'),
         (0x0dc420, 'mpr_og_comb_x25',      True,  '392b45f9'),
-        (0x222a34, 'mpr_og_mp4_height',    True,  '060e8152'),
-        (0x222a80, 'mpr_og_mp4_height',    True,  '060e8152'),
-        (0x2225e4, 'mpr_og_codec_level_h', True,  '20504079'),
-        (0x222748, 'mpr_og_codec_level_h', True,  '20504079'),
+        (0x222a34, 'mpr_og_mp4_height_1',     False, '060e8152'),
+        (0x222a80, 'mpr_og_mp4_height_2',     False, '060e8152'),
+        (0x2225e4, 'mpr_og_codec_level_avc1', False, '20504079'),
+        (0x222748, 'mpr_og_codec_level_hvc1', False, '20504079'),
         (0x252e40, 'mpr_og_xml_init',      False, '80be4079'),
         (0x247638, 'mpr_og_xml_aspect',    False, 'fd7bbea9'),
     ):
@@ -170,6 +174,7 @@ def patch_mpr(raw, output):
     edit(56, struct.pack('<H', elf['e_phnum'] + 3), struct.pack('<H', elf['e_phnum']))
     image.extend(bytes(rxfile - len(image)))
     image.extend(code)
+    image.extend(bytes(rwfile - len(image)))
     reverse = bytearray(image[:len(raw)])
     for row in reversed(changes):
         at = row['offset']

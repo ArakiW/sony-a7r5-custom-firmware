@@ -46,10 +46,11 @@ DEFINE_COMB_GETTER x1
 DEFINE_COMB_GETTER x24
 DEFINE_COMB_GETTER x25
 
-/* Hook at 0x222a34 and 0x222a80 (BL, replaces: mov w6, #0x870).
- * Preserves NZCV and all regs except w6, x16, x17. */
-.global mpr_og_mp4_height
-mpr_og_mp4_height:
+/* Hooks at 0x222a34 and 0x222a80 in pure leaf function 0x2229bc (B, NOT BL! replaces: mov w6, #0x870).
+ * NEVER touches x30 (caller return address); preserves NZCV and all regs except w6, x16, x17. */
+.macro DEFINE_MP4_HEIGHT name, ret_sym
+.global \name
+\name:
     adrp    x16, mpr_og_rw_va
     add     x16, x16, :lo12:mpr_og_rw_va
     ldr     w16, [x16]
@@ -62,19 +63,24 @@ mpr_og_mp4_height:
     sub     w17, w16, w17
     cbz     w17, 3f
     mov     w6, #0x870
-    ret
+    b       \ret_sym
 2:
     mov     w6, #0xa00
-    ret
+    b       \ret_sym
 3:
     mov     w6, #0x660
-    ret
+    b       \ret_sym
+.endm
 
-/* Hook at 0x2225e4 (avc1) and 0x222748 (hvc1) in CalcCodecLevel
- * (BL, replaces: ldrh w0, [x1, #0x28]). Maps 2560 & 1632 -> 2160 for Level 5.0/5.1/5.2;
- * 1080, 2160, and 8K (4320) pass through unchanged. */
-.global mpr_og_codec_level_h
-mpr_og_codec_level_h:
+DEFINE_MP4_HEIGHT mpr_og_mp4_height_1, mpr_mp4_h1_ret
+DEFINE_MP4_HEIGHT mpr_og_mp4_height_2, mpr_mp4_h2_ret
+
+/* Hooks at 0x2225e4 (avc1) and 0x222748 (hvc1) in pure leaf function 0x2225b8 CalcCodecLevel
+ * (B, NOT BL! replaces: ldrh w0, [x1, #0x28]). NEVER touches x30!
+ * Maps 2560 & 1632 -> 2160 for Level 5.0/5.1/5.2; 1080, 2160, and 8K (4320) pass through unchanged. */
+.macro DEFINE_CODEC_LEVEL_H name, ret_sym
+.global \name
+\name:
     ldrh    w0, [x1, #0x28]
     cmp     w0, #0xa00
     b.eq    1f
@@ -83,7 +89,11 @@ mpr_og_codec_level_h:
 1:
     mov     w0, #0x870
 2:
-    ret
+    b       \ret_sym
+.endm
+
+DEFINE_CODEC_LEVEL_H mpr_og_codec_level_avc1, mpr_cl_avc1_ret
+DEFINE_CODEC_LEVEL_H mpr_og_codec_level_hvc1, mpr_cl_hvc1_ret
 
 /* Hook at 0x252e40 (B, replaces: ldrh w0, [x20, #0x5e]; returns to 0x252e64).
  * Rewrites NrtMetaWrapper::Init VideoLayout height & aspectRatio enum for 3840-wide
