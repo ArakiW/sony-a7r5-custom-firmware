@@ -39,13 +39,13 @@ uint32_t r5_burst_get_bit_mode(void) {
     return __atomic_load_n(&g_og_cp_ram.raw_bit_mode, __ATOMIC_ACQUIRE);
 }
 
-/* Ver. 4.30 Smart Electronic-Shutter Ceiling:
- *  - Force 12-bit (VIDB_RAWBIT_12BIT == 2): 0x1F00 (1/32000 s; IMX451E 12b floor = 1/27211 s)
- *  - Auto / Force 14-bit (0 or 1):          0x1E00 (1/16000 s; IMX451E 14b floor = 1/14575 s)
+/* Ver. 4.31 Smart Electronic-Shutter Ceiling (physically exposure-exact across all stops):
+ *  - Force 12-bit (VIDB_RAWBIT_12BIT == 2): 0x1EAA (1/25600 s = 38.52 us > IMX451E 12b 4H floor 36.75 us)
+ *  - Auto / Force 14-bit (0 or 1):          0x1E00 (1/16000 s; IMX451E 14b 4H floor = 1/14575 s)
  * Strictly called only on Electronic/Silent Shutter paths; Mechanical/EFCS/Auto stay <= 0x1D00 (1/8000 s). */
 uint32_t r5_eshut_max_tv(void) {
     return (__atomic_load_n(&g_og_cp_ram.raw_bit_mode, __ATOMIC_ACQUIRE) == VIDB_RAWBIT_12BIT)
-           ? 0x1F00u : 0x1E00u;
+           ? 0x1EAAu : 0x1E00u;
 }
 
 /* Ver. 4.27 Half-Shutter High-Res LiveView Lock (hooked at sole 0x00af746e callsite 0x004a0876).

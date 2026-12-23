@@ -77,7 +77,7 @@ CP_V418_VENEER_HOOKS = (
     (0x00b05850, 0x00bef168, 'r5_burst_bitdepth_hook', False, '012822d1', True),
     (0x00ae9890, 0x00bef170, 'r5_burst_interval_hook', True, '9af50cf3', True),
     (0x004a0876, 0x00bef1a0, 'r5_s1_hires_lv_hook', True, '56f2faf5', True),
-    # Ver. 4.30 Smart E-Shutter ceiling (1/16000 in 14b/Auto, 1/32000 in Force 12b; Mech/EFCS locked <= 1/8000)
+    # Ver. 4.31 Smart E-Shutter ceiling (1/16000 in 14b/Auto, 1/25600 in Force 12b; Mech/EFCS locked <= 1/8000)
     (0x00309cdc, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4f055', True),
     (0x008503bc, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4e855', True),
     (0x008508b2, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4e855', True),
@@ -99,10 +99,10 @@ CP_MLUT_INPLACE_STUBS = (
     (0x00b730d6, 'r5_mlut_user_lut', '80b56f4684b01b680021'),
     (0x00b730fc, 'r5_mlut_off', '80b56f4684b00368'),
 )
-# Ver. 4.28/4.29/4.30 in-place CP unlocks:
+# Ver. 4.28..4.31 in-place CP unlocks:
 #  1) Third-party E-mount lens model-ID filter bypass (4B at cp_Mount_IsModelIdFiltered 0x00a6bce2):
 #     disables all 12 model_id>=0xC000 protocol/info/cmd-mask filters while still honoring lens advertised bitmap.
-#  2) Smart Electronic-Shutter-only ceiling (1/16000 s in Auto/14b, 1/32000 s in Force 12b via r5_eshut_max_tv):
+#  2) Smart Electronic-Shutter-only ceiling (1/16000 s in Auto/14b, 1/25600 s [0x1EAA] in Force 12b via r5_eshut_max_tv):
 #     Works with real A7R V factory NAND where [0x01964f80+4] == 0x0000 (leaving [0x01964f80+4]=0 intact so A1-only
 #     shutter/curtain paths stay stock). Enables [ctx+0xd2e]=1 strictly when ShutterType==Electronic(2) or SilentMode==On(1),
 #     while Mechanical(1)/EFCS/Auto(0) remain 100% hard-locked <= 0x1D00 (1/8000 s).
@@ -122,7 +122,7 @@ CP_V428_INPLACE_PATCHES = (
     # Sites 4 & 5: convert `it ne` -> `beq +6` before 4B `bl r5_eshut_tvmax_r5_hook` (0x008503bc / 0x008508b2)
     (0x008503ba, '18bf', '01d0', 'eshut_prog_line_1_beq'),
     (0x008508b0, '18bf', '01d0', 'eshut_prog_line_2_beq'),
-    # Sites 6 & 7: self-clamping P-mode knees clamp(0x1F00, TvMin, TvMax) — preserves 0x1D00 Mech, 0x1E00 14b, 0x1F00 12b
+    # Sites 6 & 7: self-clamping P-mode knees clamp(0x1F00, TvMin, TvMax) — preserves 0x1D00 Mech, 0x1E00 14b, 0x1EAA 12b
     (0x00850dca, 'b6f5e85f', 'b6f5f85f', 'eshut_p_knee_1a'),
     (0x00850dd0, 'b0f5e85f', 'b0f5f85f', 'eshut_p_knee_1b'),
     (0x00850dd8, '4ff4e856', '4ff4f856', 'eshut_p_knee_1c'),
