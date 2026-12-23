@@ -317,9 +317,9 @@ const char *r5_vidbst_menu_text(unsigned id) {
     if (id == R5_RAWBIT_TITLE_RESOURCE) return "RAW 色深模式";
     if (id == R5_RAWBIT_NAME_RESOURCE + 0u) return "原厂自动";
     if (id == R5_RAWBIT_NAME_RESOURCE + 1u) return "强制 14-bit";
-    if (id == R5_RAWBIT_NAME_RESOURCE + 2u) return "强制 12-bit (提速降果冻)";
+    if (id == R5_RAWBIT_NAME_RESOURCE + 2u) return "强制 12-bit (提速/1/32000)";
     if (id == R5_RAWBIT_HELP_RESOURCE)
-        return "手动指定RAW ADC采样位深；12-bit可降果冻并配合电子连拍提速（建议先实拍1张确认无损压缩兼容）";
+        return "手动指定RAW ADC位深；强制12-bit可降果冻、电子连拍提速，并自动解锁电子快门至1/32000(14-bit封顶1/16000)";
 
     /* 0x644: Electronic Burst Boost */
     if (id == R5_BURST_TITLE_RESOURCE) return "电子连拍加速";

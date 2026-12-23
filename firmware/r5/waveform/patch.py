@@ -73,10 +73,17 @@ CP_DCAL_HOOKS = (
 # 4.25 Burst / BitDepth + Native 17^3 VFX MLUT CP veneer hooks (100% stock video/VDF/IMX451E)
 # Tuple: (hook_va, veneer_va, symbol_name, link_bool, preimage_hex, from_og_bool)
 CP_V418_VENEER_HOOKS = (
-    # Burst & RAW Bit-Depth + Ver. 4.27 S1 Hi-Res LiveView (RX2)
+    # Burst & RAW Bit-Depth + Ver. 4.27 S1 Hi-Res LiveView + Ver. 4.30 Smart 12b/14b E-Shutter (RX2)
     (0x00b05850, 0x00bef168, 'r5_burst_bitdepth_hook', False, '012822d1', True),
     (0x00ae9890, 0x00bef170, 'r5_burst_interval_hook', True, '9af50cf3', True),
     (0x004a0876, 0x00bef1a0, 'r5_s1_hires_lv_hook', True, '56f2faf5', True),
+    # Ver. 4.30 Smart E-Shutter ceiling (1/16000 in 14b/Auto, 1/32000 in Force 12b; Mech/EFCS locked <= 1/8000)
+    (0x00309cdc, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4f055', True),
+    (0x008503bc, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4e855', True),
+    (0x008508b2, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4e855', True),
+    (0x0088837a, 0x00bef1b0, 'r5_eshut_max_tv', False, '44f68070', True),
+    (0x008883ac, 0x00bef1b0, 'r5_eshut_max_tv', False, '44f68070', True),
+    (0x0031918a, 0x00bef1b8, 'r5_eshut_tvmax_r6_hook', True, '44f68070', True),
     # Native 17^3 VFX MLUT (RX1)
     (0x00657074, 0x00bef178, 'r5_mlut_boot_bridge', True, 'c8f6dcfe', False),
     (0x00b4374e, 0x00bef180, 'r5_mlut_task_bridge', True, 'c9f539f4', False),
@@ -92,36 +99,36 @@ CP_MLUT_INPLACE_STUBS = (
     (0x00b730d6, 'r5_mlut_user_lut', '80b56f4684b01b680021'),
     (0x00b730fc, 'r5_mlut_off', '80b56f4684b00368'),
 )
-# Ver. 4.28/4.29 in-place CP unlocks:
+# Ver. 4.28/4.29/4.30 in-place CP unlocks:
 #  1) Third-party E-mount lens model-ID filter bypass (4B at cp_Mount_IsModelIdFiltered 0x00a6bce2):
 #     disables all 12 model_id>=0xC000 protocol/info/cmd-mask filters while still honoring lens advertised bitmap.
-#  2) Electronic-Shutter-only 1/16000 s (0x1E00, incl. 1/10000 & 1/12800):
+#  2) Smart Electronic-Shutter-only ceiling (1/16000 s in Auto/14b, 1/32000 s in Force 12b via r5_eshut_max_tv):
 #     Works with real A7R V factory NAND where [0x01964f80+4] == 0x0000 (leaving [0x01964f80+4]=0 intact so A1-only
 #     shutter/curtain paths stay stock). Enables [ctx+0xd2e]=1 strictly when ShutterType==Electronic(2) or SilentMode==On(1),
 #     while Mechanical(1)/EFCS/Auto(0) remain 100% hard-locked <= 0x1D00 (1/8000 s).
 CP_V428_INPLACE_PATCHES = (
     # (va, before_hex, after_hex, tag)
     (0x00a6bce2, '4ef2b150', '00207047', 'lens_unfiltered_is_model_id_filtered'),
-    # Ver. 4.29 Gates A..D: bypass real A7R V factory [0x01964f80+4]==0x0000 lockouts strictly for Elec/Silent shutter
+    # Gates A..D: bypass real A7R V factory [0x01964f80+4]==0x0000 lockouts strictly for Elec/Silent shutter
     (0x00888c62, '44f68070c0f29610808880b3d5f8bc0418b102282bd1',
-                 'd5f8bc04022806d0d5f8b404012802d02de000bf00bf', 'eshut_16000_gate_a_is_eshut_active'),
-    (0x00309c90, '18bfa88818bf0028', '00bf00bf00bf00bf', 'eshut_16000_gate_b_master_skip_zero4'),
-    (0x003069c8, '44f68071c0f29611898839b1', '99f82e1d002909d016e000bf', 'eshut_16000_gate_c_array_clamp'),
-    (0x00307160, '44f68070c0f29610808890b11a98', '1a9890f82e0d002813d000f0ccb8', 'eshut_16000_gate_d_max_clamp'),
-    # Ver. 4.28 Electronic-Shutter-only TvMax / Program-Line / Self-Clamping P-Knee 0x1D00 -> 0x1E00
-    (0x00309cd4, '0cd0', '00bf', 'eshut_16000_master_tvmax_1a'),
-    (0x00309cda, '09d1', '00bf', 'eshut_16000_master_tvmax_1b'),
-    (0x0088837a, '44f68070c0f296108388', '4ff4f05300bf00bf00bf', 'eshut_16000_tvmax_helper_1'),
-    (0x008883ac, '44f68070c0f296108388', '4ff4f05300bf00bf00bf', 'eshut_16000_tvmax_helper_2'),
-    (0x0031918a, '44f68070c0f296108688', '4ff4f05600bf00bf00bf', 'eshut_16000_tvmax_fallback'),
-    (0x008503bc, '4ff4e855', '4ff4f055', 'eshut_16000_prog_line_1'),
-    (0x008508b2, '4ff4e855', '4ff4f055', 'eshut_16000_prog_line_2'),
-    (0x00850dca, 'b6f5e85f', 'b6f5f05f', 'eshut_16000_p_knee_1a'),
-    (0x00850dd0, 'b0f5e85f', 'b0f5f05f', 'eshut_16000_p_knee_1b'),
-    (0x00850dd8, '4ff4e856', '4ff4f056', 'eshut_16000_p_knee_1c'),
-    (0x003109ce, 'b5f5e85f', 'b5f5f05f', 'eshut_16000_p_knee_2a'),
-    (0x003109d8, 'b0f5e85f', 'b0f5f05f', 'eshut_16000_p_knee_2b'),
-    (0x003109e0, '4ff4e855', '4ff4f055', 'eshut_16000_p_knee_2c'),
+                 'd5f8bc04022806d0d5f8b404012802d02de000bf00bf', 'eshut_gate_a_is_eshut_active'),
+    (0x00309c90, '18bfa88818bf0028', '00bf00bf00bf00bf', 'eshut_gate_b_master_skip_zero4'),
+    (0x003069c8, '44f68071c0f29611898839b1', '99f82e1d002909d016e000bf', 'eshut_gate_c_array_clamp'),
+    (0x00307160, '44f68070c0f29610808890b11a98', '1a9890f82e0d002813d000f0ccb8', 'eshut_gate_d_max_clamp'),
+    # Site 1 branches fall into 0x00309cdc (bl r5_eshut_tvmax_r5_hook); Site 3b trailing nops after bl
+    (0x00309cd4, '0cd0', '00bf', 'eshut_master_tvmax_1a'),
+    (0x00309cda, '09d1', '00bf', 'eshut_master_tvmax_1b'),
+    (0x0031918e, 'c0f296108688', '00bf00bf00bf', 'eshut_tvmax_fallback_nops'),
+    # Sites 4 & 5: convert `it ne` -> `beq +6` before 4B `bl r5_eshut_tvmax_r5_hook` (0x008503bc / 0x008508b2)
+    (0x008503ba, '18bf', '01d0', 'eshut_prog_line_1_beq'),
+    (0x008508b0, '18bf', '01d0', 'eshut_prog_line_2_beq'),
+    # Sites 6 & 7: self-clamping P-mode knees clamp(0x1F00, TvMin, TvMax) — preserves 0x1D00 Mech, 0x1E00 14b, 0x1F00 12b
+    (0x00850dca, 'b6f5e85f', 'b6f5f85f', 'eshut_p_knee_1a'),
+    (0x00850dd0, 'b0f5e85f', 'b0f5f85f', 'eshut_p_knee_1b'),
+    (0x00850dd8, '4ff4e856', '4ff4f856', 'eshut_p_knee_1c'),
+    (0x003109ce, 'b5f5e85f', 'b5f5f85f', 'eshut_p_knee_2a'),
+    (0x003109d8, 'b0f5e85f', 'b0f5f85f', 'eshut_p_knee_2b'),
+    (0x003109e0, '4ff4e855', '4ff4f855', 'eshut_p_knee_2c'),
 )
 
 AP_SOURCES = ('wfm2_ap_hooks.S', 'wfm2_ap.c')
@@ -893,11 +900,17 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         target_thumb = symbols[sym_name] | 1
         put(veneer_va, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb))
         put(dcal_va, bytes.fromhex(before), thumb_branch(dcal_va, veneer_va | 1, link=True))
-    # 4.18 Burst/BitDepth + VFX MLUT + Dynamic Open Gate veneer hooks
+    # 4.18..4.30 Burst/BitDepth + VFX MLUT + S1 Hi-Res LV + Smart E-Shutter veneer hooks (supports shared veneers)
+    written_veneers = {}
     for hook_va, veneer_va, sym_name, link, before, from_og in CP_V418_VENEER_HOOKS:
         sym_tbl = og_symbols if from_og else symbols
         target_thumb = sym_tbl[sym_name] | 1
-        put(veneer_va, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb))
+        if veneer_va in written_veneers:
+            if written_veneers[veneer_va] != target_thumb:
+                raise ValueError(f'共享跳板目标冲突 @ {veneer_va:#x}: {written_veneers[veneer_va]:#x} != {target_thumb:#x}')
+        else:
+            put(veneer_va, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb))
+            written_veneers[veneer_va] = target_thumb
         put(hook_va, bytes.fromhex(before), thumb_branch(hook_va, veneer_va | 1, link=link))
     # 4.18 Native 17^3 VFX MLUT: 5 in-place ddl_VfxSetMlut* trampolines (align ldr.w pc to 4B!)
     for stub_va, sym_name, before in CP_MLUT_INPLACE_STUBS:

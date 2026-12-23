@@ -39,6 +39,15 @@ uint32_t r5_burst_get_bit_mode(void) {
     return __atomic_load_n(&g_og_cp_ram.raw_bit_mode, __ATOMIC_ACQUIRE);
 }
 
+/* Ver. 4.30 Smart Electronic-Shutter Ceiling:
+ *  - Force 12-bit (VIDB_RAWBIT_12BIT == 2): 0x1F00 (1/32000 s; IMX451E 12b floor = 1/27211 s)
+ *  - Auto / Force 14-bit (0 or 1):          0x1E00 (1/16000 s; IMX451E 14b floor = 1/14575 s)
+ * Strictly called only on Electronic/Silent Shutter paths; Mechanical/EFCS/Auto stay <= 0x1D00 (1/8000 s). */
+uint32_t r5_eshut_max_tv(void) {
+    return (__atomic_load_n(&g_og_cp_ram.raw_bit_mode, __ATOMIC_ACQUIRE) == VIDB_RAWBIT_12BIT)
+           ? 0x1F00u : 0x1E00u;
+}
+
 /* Ver. 4.27 Half-Shutter High-Res LiveView Lock (hooked at sole 0x00af746e callsite 0x004a0876).
  * When enabled, maps V-7x/V-13x line-skipped Still LV modes (0x5000/0x5200/0x5400 & APS-C
  * 0x5001/0x5201/0x5401) and S1 3x3 aliases (0x5002/0x5004) to native IMX451 3x3 60fps full-PDAF

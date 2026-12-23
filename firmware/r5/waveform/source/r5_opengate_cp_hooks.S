@@ -68,3 +68,24 @@ r5_s1_hires_lv_hook:
     pop     {r0, r2, r3, lr}
     ldr     pc, =0x00af746f
     .ltorg
+
+/* 4. Ver. 4.30 Smart Electronic-Shutter Ceiling hooks (preserve r0-r3, r12, lr; write r5 or r6) */
+.section .text.r5_eshut_tvmax_r5_hook,"ax",%progbits
+.balign 4
+.global r5_eshut_tvmax_r5_hook
+.thumb_func
+r5_eshut_tvmax_r5_hook:
+    push    {r0-r3, r12, lr}
+    bl      r5_eshut_max_tv
+    mov     r5, r0
+    pop     {r0-r3, r12, pc}
+
+.section .text.r5_eshut_tvmax_r6_hook,"ax",%progbits
+.balign 4
+.global r5_eshut_tvmax_r6_hook
+.thumb_func
+r5_eshut_tvmax_r6_hook:
+    push    {r0-r3, r12, lr}
+    bl      r5_eshut_max_tv
+    mov     r6, r0
+    pop     {r0-r3, r12, pc}
