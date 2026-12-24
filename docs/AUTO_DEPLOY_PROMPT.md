@@ -94,7 +94,7 @@
 2. 询问我是否需要一并拷入以下可选配套配置（默认勾选 1、2）：
    - ① LCD 屏幕校色档：`dcal/DCAL.BIN` → SD 根目录
    - ② S-Log3 硬件伪色 LUT：`firmware/r5/luts/SLOG3_FalseColor_ARRI.cube` → `SD:/PRIVATE/SONY/PRO/LUT/`
-   - ③ 自定义滤镜包 `R5NATIVE.BIN` / 3 页 Fn 配置 `FN3CFG.BIN` / 音效 `*.R5S`（若我本地有提供）
+   - ③ 自定义滤镜包（可直接将 `filter-bundles/常用十五款.bin` 重命名为 `R5NATIVE.BIN`）/ 声音包（解压 `sounds/R5-Sounds-4.55.zip` 的 6 款 `*.R5S`）/ 3 页 Fn 配置 `FN3CFG.BIN` / `lenswb/LENSWB.BIN`
 3. **暂停等待我确认目标 SD 卡盘符**后，执行干净写入并逐字节核验：
    ```sh
    rm -f "<SD>/BODYDATA.DAT" "<SD>/._BODYDATA.DAT"
@@ -169,7 +169,7 @@ Guide me step-by-step through all 6 phases below, reporting exact SHA-256 verifi
 
 ### Phase 5: Clean Slot-1 SD Card Deployment & Optional Assets (SAFETY GATE)
 1. List mounted external SD volumes and ask me to confirm the exact **SLOT 1** mount path.
-2. Ask whether to also stage optional files (`dcal/DCAL.BIN` → SD root, `firmware/r5/luts/SLOG3_FalseColor_ARRI.cube` → `SD:/PRIVATE/SONY/PRO/LUT/`, plus any local `R5NATIVE.BIN` / `FN3CFG.BIN` / `*.R5S`).
+2. Ask whether to also stage optional resource packs (`dcal/DCAL.BIN` → SD root, `firmware/r5/luts/SLOG3_FalseColor_ARRI.cube` → `SD:/PRIVATE/SONY/PRO/LUT/`, `filter-bundles/常用十五款.bin` renamed to `R5NATIVE.BIN`, extracted `*.R5S` from `sounds/R5-Sounds-4.55.zip`, `lenswb/LENSWB.BIN`, or local `FN3CFG.BIN`).
 3. PAUSE for my explicit confirmation, then write cleanly with `cp -X` + `xattr -c`, verify zero `._BODYDATA.DAT`, verify exact `shasum -a 256` match against `build-r5-out/package/BODYDATA.DAT`, and cleanly `sync && diskutil eject`.
 
 ### Phase 6: Post-Flash Verification Checklist
