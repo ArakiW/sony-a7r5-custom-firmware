@@ -2,18 +2,20 @@
 
 [![简体中文使用说明书 PDF](https://img.shields.io/badge/%F0%9F%93%96%20%E5%AE%98%E6%96%B9%E9%A3%8E%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E%E4%B9%A6-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20PDF%20(18%E9%A1%B5)-E85D04?style=for-the-badge)](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)
 [![English User Manual PDF](https://img.shields.io/badge/%F0%9F%93%98%20User%20Manual-English%20PDF%20(18%20Pages)-1E293B?style=for-the-badge)](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)
+[![AI 一键自动备份部署提示词](https://img.shields.io/badge/%F0%9F%A4%96%20AI%20%E8%87%AA%E5%8A%A8%E5%AE%89%E8%A3%85%E5%A4%87%E4%BB%BD%E9%83%A8%E7%BD%B2-%E4%B8%80%E9%94%AE%E5%A4%8D%E5%88%B6%E6%8F%90%E7%A4%BA%E8%AF%8D-0D9488?style=for-the-badge)](docs/AUTO_DEPLOY_PROMPT.md)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-请我喝冰可乐%20%7C%20Buy%20me%20a%20Cold%20Cola-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/arakiw)
 
-**简体中文** | [English](README_EN.md) | [Upstream README](README_UPSTREAM.md)
+**简体中文** | [English](README_EN.md) | [🤖 AI 自动部署提示词](docs/AUTO_DEPLOY_PROMPT.md) | [Upstream README](README_UPSTREAM.md)
 
 > [!TIP]
-> ### 📖 官方风完整图文电子版使用说明书（18 页全彩 A4 · 中英双语 PDF）
-> **新手入门 & 全功能查表首选** — 按索尼官方说明书体例编排，完整涵盖全机 14 项自定义菜单路径、15 枚实机专属像素图标图鉴、3 页 36 槽滑动 Fn 配置、Ultra HDR / 景深合成 / 2.4 亿高像素 / 多重曝光 / 旁轴亮线 / `1/25600` 快门 / `HD60` / Cinema Line 3D-LUT 实拍合成图解、硬件安全红线、SD 卡目录全景及 10 问排错 FAQ：
+> ### 📖 官方风完整图文电子版使用说明书（Ver. 4.38 全功能版 · 18 页全彩 A4 · 中英双语 PDF）
+> **新手入门 & 全部非官方新增功能查表首选** — 按索尼官方说明书体例编排，完整收录截至 **Ver. 4.38** 的全部非官方新增功能：全机 16 项自定义菜单路径、17 枚专属 Fn 像素图标 + 相册 `UHDR` 角标图鉴、3 页 36 槽滑动 Fn（`FN3CFG.BIN`）、Ultra HDR（拍摄优先让路 + 15s ARW 宽限）、6 档可调景深合成、2.4 亿高像素、混合 Futex 双核多重曝光、7 档可调焦距亮线裁切（`1.15×–2.5×`）、`5:4 (1.25:1)` 画幅、FL2/FL3 免线自愈、动静分离音效（连拍原生音回退 + 视频启停录像音）、`1/25600` 快门、`HD60`、Cinema Line 3D-LUT、安全红线与 10 问 FAQ：
 >
-> | 语言版本 | 在线预览（GitHub PDF） | 直接下载 PDF | 页数 / 体积 |
+> | 资源 | 在线查看（GitHub） | 直接下载 / 使用 | 说明 |
 > |---|---|---|---|
-> | **🇨🇳 简体中文版** | **[📖 在线阅读简体中文说明书](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | **[⬇️ 直接下载中文版 PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | 18 页全彩 A4 · ~9.1 MB |
-> | **🇺🇸 English Edition** | **[📘 Read English Manual Online](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | **[⬇️ Download English PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | 18 Pages A4 · ~6.0 MB |
+> | **🇨🇳 简体中文说明书** | **[📖 在线阅读简体中文说明书](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | **[⬇️ 直接下载中文版 PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | 18 页全彩 A4 · Ver. 4.38 · ~9.2 MB |
+> | **🇺🇸 English Manual** | **[📘 Read English Manual Online](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | **[⬇️ Download English PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | 18 Pages A4 · Ver. 4.38 · ~6.0 MB |
+> | **🤖 AI 自动安装/备份/部署提示词** | **[🚀 打开复制 AI 提示词 (中英双语)](docs/AUTO_DEPLOY_PROMPT.md)** | 粘贴给 Antigravity / Claude Code / Cursor | 含强制原机备份、编译验签与 macOS `cp -X` 写入闸门 |
 
 基于 [`Hearts-Ace/sony-a7r5-custom-firmware`](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware)（`4.80` 稳定基线 `fb34968`）深度扩展的 **Sony A7R V（ILCE-7RM5）全功能机内计算摄影、视频与操控增强固件源码工程（当前版本：Ver. `4.31` Stable Clean Edition）**。在 100% 保持原厂视频稳定性与上游全部基线能力的基础上，实机验收并集成：**机内 ISO 21496-1 Ultra HDR + 手机级 15MP 夜景纯净 HDR + 相册原生 `UHDR` 角标**、**智能景深合成**、**4/8/12/16 张 2.4 亿像素转换机内直出**、**智能分级电子快门（14-bit `1/16000 s` / 强制 12-bit 物理精准 `1/25600 s`）**、**半按高清取景（`HD60`）**、**RAW 14/12-bit 可选与电子 Hi+ 连拍加速**、**Cinema Line `Big 6` + 原生 17³ 硬件 3D-LUT**、**3 页 36 槽触控滑动 Fn 菜单 + 网页配置台**、**DCL2 v2 LCD 硬件校色**、**松下风专业三件套**、**副厂 E 口镜头协议全放行** 及 **副厂电池 / 弹窗屏蔽 / 卡速解限**。
 
