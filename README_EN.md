@@ -1,8 +1,19 @@
 # Sony A7R V (ILCE-7RM5) Custom Firmware — Pro Computational Suite
 
+[![English User Manual PDF](https://img.shields.io/badge/%F0%9F%93%96%20Official--Style%20User%20Manual-English%20PDF%20(18%20Pages)-E85D04?style=for-the-badge)](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)
+[![简体中文使用说明书 PDF](https://img.shields.io/badge/%F0%9F%93%98%20%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E%E4%B9%A6-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20PDF%20(18%E9%A1%B5)-1E293B?style=for-the-badge)](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-请我喝冰可乐%20%7C%20Buy%20me%20a%20Cold%20Cola-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/arakiw)
 
 [简体中文](README.md) | **English** | [Upstream README](README_UPSTREAM.md)
+
+> [!TIP]
+> ### 📖 Official-Style Illustrated User Manual (18-Page Full-Color A4 · English & Chinese PDF)
+> **Start here for step-by-step operating instructions** — styled like a Sony Alpha official reference manual, covering every menu path, all 15 real exported pixel Fn icons, 3-page 36-slot Swipe Fn, Ultra HDR, Focus Stacking, 240.8MP Pixel Shift, Live Ghost Multiple Exposure, Rangefinder DCT Crop, Smart `1/25600` E-Shutter, `HD60`, Cinema Line Big 6 & 17³ 3D-LUT, hardware safety redlines, full SD card directory map, and 10 field troubleshooting Q&As:
+>
+> | Edition | Online Preview (GitHub PDF) | Direct PDF Download | Pages / Size |
+> |---|---|---|---|
+> | **🇺🇸 English Edition** | **[📖 Read English User Manual Online](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | **[⬇️ Download English PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | 18 Pages A4 · ~6.0 MB |
+> | **🇨🇳 简体中文版 (Chinese)** | **[📘 在线阅读简体中文说明书](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | **[⬇️ 下载中文版 PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | 18 页全彩 A4 · ~9.1 MB |
 
 A hardware-verified **in-camera computational photography, cinema monitoring & usability custom firmware source suite for the Sony A7R V (ILCE-7RM5) — Ver. `4.31` Stable Clean Edition**, built on top of [`Hearts-Ace/sony-a7r5-custom-firmware`](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware) (`v4.80` baseline `fb34968`). While keeping 100% stock video recording stability (`AVCAM` byte-identical to stock) and all upstream features, this fork adds **In-Camera ISO 21496-1 Ultra HDR + 15MP Night HDR + Native `UHDR` Badge**, **Standalone Focus Stacking**, **4/8/12/16-Shot 240.8MP Pixel Shift**, **Smart 12b/14b Electronic Shutter (`1/16000 s` in 14-bit / physically exact `1/25600 s` in Force 12-bit)**, **Half-Shutter High-Res LiveView (`HD60`, `0x642`)**, **Selectable 14/12-bit RAW + Electronic Hi+ Burst Boost**, **Cinema Line `Big 6` + Native 17³ Hardware 3D-LUT**, **3-Page (36-Slot) Swipe Fn Menu + Web Configurator**, **DCL2 v2 LCD Calibration**, **Panasonic-Style Pro Tools**, **3rd-Party E-Mount Lens Protocol Unfiltered**, and **3rd-Party Battery / Popup Suppression / Video Media Speed Bypass**.
 
