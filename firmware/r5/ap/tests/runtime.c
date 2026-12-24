@@ -23,6 +23,7 @@ static int sleep_value(const void *in,void *out){const struct time_value *t=in;(
 void *r5_stage411_dlsym(void *handle,const char *name){(void)handle;if(!strcmp(name,"clock_gettime"))return (void *)clock_value;if(!strcmp(name,"nanosleep"))return (void *)sleep_value;return 0;}
 int r5_session_current(void){return live;}
 uint32_t r5_session_epoch(void){return epoch;}
+void r5_session_wake(void){}
 uint32_t r5_osal_msg_size(const void *p){(void)p;return 40;}
 unsigned r5_filter_pt_native_get(void){look_gets++;return initial_look;}
 void r5_filter_pt_native_set(unsigned n){(void)n;look_sets++;}

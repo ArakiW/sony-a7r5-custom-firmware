@@ -72,8 +72,8 @@ int r5_uhdr_dct_crop(const r5_uhdr_io *io,
                      uint32_t *out_h,
                      uint32_t *out_bytes);
 
-/* Fast 1/8-DC RGB decode + bilinear resize to Sony RGBA4444 (fmt=7) for Phase 3 LiveView ghost.
- * alpha4: 0..15 (e.g. 8 = ~50% translucent). Uses < 1.2 MiB RAM and < 0.15s. */
+/* Fast 1/8-Y-block DC RGB decode + bilinear resize to Sony RGBA4444 (fmt=7) for Phase 3 LiveView ghost.
+ * alpha4: 0..15 (e.g. 8 = ~53% translucent). Uses < 3.0 MiB RAM and < 0.15s. */
 int r5_uhdr_jpg_preview_rgba4444(const r5_uhdr_io *io,
                                  const char *jpg_path,
                                  uint16_t *out_rgba4444,
@@ -81,9 +81,21 @@ int r5_uhdr_jpg_preview_rgba4444(const r5_uhdr_io *io,
                                  uint32_t dst_h,
                                  uint8_t alpha4);
 
-/* Streaming 2-shot Double Exposure JPEG blender (1=Average, 2=Lighten, 3=Screen, 4=Additive).
+/* Streaming 2-shot Double Exposure JPEG blender (1=Average, 2=Lighten, 3=Darken, 4=Screen, 5=Additive).
  * Decodes 61MP JPEGs via anti-aliased 4x4 DCT half-size IDCT -> crisp 15MP (4752x3168) Q94 JPEG
- * (or full-res for <= 4800px wide), preserving Shot #2 EXIF, using <= 2.5 MiB RAM. */
+ * (or full-res for <= 4800px wide), preserving Shot #2 EXIF (with stale IFD1 thumb cleared), using <= 3.0 MiB RAM. */
+typedef int (*r5_mexp_spawn_fn)(void *(*entry)(void *), void *arg);
+
+int r5_uhdr_mexp_blend_ex(const r5_uhdr_io *io,
+                          const char *jpg1_path,
+                          const char *jpg2_path,
+                          const char *out_path,
+                          uint32_t blend_mode,
+                          uint32_t *out_w,
+                          uint32_t *out_h,
+                          uint32_t *out_bytes,
+                          r5_mexp_spawn_fn spawn);
+
 int r5_uhdr_mexp_blend(const r5_uhdr_io *io,
                        const char *jpg1_path,
                        const char *jpg2_path,

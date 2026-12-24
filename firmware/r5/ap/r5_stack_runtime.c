@@ -27,7 +27,8 @@ extern void r5_native_row_insert(void *, const void *, const void *);
 #define STACK_CFG_FILE    "STACKCFG.BIN"
 #define STACK_CFG_PENDING "STACKCFG.NEW"
 #define STACK_CFG_MAGIC   0x54533552u /* "R5ST" */
-#define STACK_CFG_VER     1u
+#define STACK_CFG_VER_V1  1u
+#define STACK_CFG_VER     2u
 #define STACK_CFG_SIZE    16u
 
 static uint32_t s_get32(const uint8_t *p) {
@@ -57,9 +58,15 @@ int r5_stack_decode_cfg(const uint8_t in[16], uint32_t *fs_mode, uint32_t *ps_mo
  if (!in || s_get32(in + 0) != STACK_CFG_MAGIC) return -1;
  if (s_get32(in + 12) != s_crc32(in, 12u)) return -1;
  uint32_t packed = s_get32(in + 4);
- if ((packed & 0xffffu) != STACK_CFG_VER) return -1;
+ uint32_t ver = packed & 0xffffu;
+ if (ver != STACK_CFG_VER && ver != STACK_CFG_VER_V1) return -1;
  uint32_t fm = (packed >> 16) & 0xffu;
  uint32_t pm = (packed >> 24) & 0xffu;
+ if (ver == STACK_CFG_VER_V1) {
+  static const uint8_t k_fs_v1_map[4] = { 0u, 1u, 4u, 6u };
+  if (fm >= 4u) return -1;
+  fm = (uint32_t)k_fs_v1_map[fm];
+ }
  if (fm >= R5_FSTACK_ROW_COUNT || pm >= R5_PXSHIFT_ROW_COUNT) return -1;
  if (fs_mode) *fs_mode = fm;
  if (ps_mode) *ps_mode = pm;
@@ -156,6 +163,8 @@ int r5_stack_fstack_commit(unsigned raw) {
   r5_stack_force_pxshift_off();
   r5_vidbst_force_burst_off();
  }
+ r5_session_wake();
+ r5_uhdr_wake();
  return 0;
 }
 unsigned r5_stack_fstack_gui_changed(void) {
@@ -181,6 +190,8 @@ int r5_stack_pxshift_commit(unsigned raw) {
   r5_stack_force_fstack_off();
   r5_vidbst_force_burst_off();
  }
+ r5_session_wake();
+ r5_uhdr_wake();
  return 0;
 }
 unsigned r5_stack_pxshift_gui_changed(void) {
@@ -268,10 +279,21 @@ unsigned r5_stack_menu_row_available(unsigned id) {
 
 const char *r5_stack_menu_text(unsigned id) {
  if (id == R5_FSTACK_TITLE_RESOURCE) return "智能景深合成";
- if (id == R5_FSTACK_NAME_RESOURCE + 0u) return "关闭";
- if (id == R5_FSTACK_NAME_RESOURCE + 1u) return "15MP极速(存FSTACK)";
- if (id == R5_FSTACK_NAME_RESOURCE + 2u) return "61MP高清(存FSTACK)";
- if (id == R5_FSTACK_NAME_RESOURCE + 3u) return "15MP极速(相册直看)";
+ if (id == R5_FSTACK_NAME_RESOURCE + 0u) {
+  if (r5_fstack_menu_blocked()) {
+   unsigned sig = r5_constraint_state_sig();
+   if ((sig & 0xf0u) != 0u) return "锁:需关像素转换";
+   if (((sig >> 8) & 0xffu) != 10u) return "锁:需开对焦包围";
+   return "锁:需含JPG格式";
+  }
+  return "关闭";
+ }
+ if (id == R5_FSTACK_NAME_RESOURCE + 1u) return "15MP极速·标准景深(FSTACK)";
+ if (id == R5_FSTACK_NAME_RESOURCE + 2u) return "15MP极速·柔和景深(防光晕)";
+ if (id == R5_FSTACK_NAME_RESOURCE + 3u) return "15MP极速·锐利微距(FSTACK)";
+ if (id == R5_FSTACK_NAME_RESOURCE + 4u) return "61MP高清·标准景深(FSTACK)";
+ if (id == R5_FSTACK_NAME_RESOURCE + 5u) return "61MP高清·锐利微距(FSTACK)";
+ if (id == R5_FSTACK_NAME_RESOURCE + 6u) return "15MP极速·标准(相册直看)";
  if (id == R5_FSTACK_HELP_RESOURCE) {
   if (r5_fstack_menu_blocked()) {
    unsigned sig = r5_constraint_state_sig();
@@ -279,11 +301,14 @@ const char *r5_stack_menu_text(unsigned id) {
    if (((sig >> 8) & 0xffu) != 10u) return "[已锁定] 请先将上方「驱动模式」设为「对焦包围」且格式含JPG";
    return "[已锁定] 当前格式不含JPG，请将「文件格式」设为JPG或RAW+JPG";
   }
-  return "[已就绪] 对焦包围连拍停手1.6秒极速合成至FSTACK(开启自动关其他合成)";
+  return "[已就绪] 柔和/标准/锐利三档景深过渡可调；配合对焦包围步长(1~10)停手1.6秒合成";
  }
 
  if (id == R5_PXSHIFT_TITLE_RESOURCE) return "多帧高像素合成";
- if (id == R5_PXSHIFT_NAME_RESOURCE + 0u) return "关闭";
+ if (id == R5_PXSHIFT_NAME_RESOURCE + 0u) {
+  if (r5_pxshift_menu_blocked()) return "锁:需开像素转换";
+  return "关闭";
+ }
  if (id == R5_PXSHIFT_NAME_RESOURCE + 1u) return "4张·61MP色彩超采(相册看)";
  if (id == R5_PXSHIFT_NAME_RESOURCE + 2u) return "8张·1.2亿+61MP(相册看)";
  if (id == R5_PXSHIFT_NAME_RESOURCE + 3u) return "12张·1.8亿+61MP(相册看)";
@@ -599,13 +624,14 @@ static void flush_fstack_burst(char drv, const r5_uhdr_io *io, r5_stack_log_fn l
  }
 
  r5_fstack_stats st;
- int full_res = (mode == 2u) ? 1 : 0;
- int rc = r5_fstack_process(io, ptrs, cnt, full_res, tmp_out, &st);
+ int full_res = (mode == 4u || mode == 5u) ? 1 : 0;
+ uint32_t strength = (mode == 2u) ? 0u : ((mode == 3u || mode == 5u) ? 2u : 1u);
+ int rc = r5_fstack_process_ex(io, ptrs, cnt, full_res, strength, tmp_out, &st);
  if (rc == R5_UHDR_OK) {
   (void)r5_native_fsys_remove(fin_out);
   if (!r5_native_fsys_rename(tmp_out, fn_out)) {
-   /* Mode 3 (相册直看): backup last shot to FSTACK/ORIG_xxx.JPG and atomic same-dir swap into DCIM! */
-   if (mode == 3u && g_fs_dir[0] && g_fs_last_jname[0]) {
+   /* Mode 6 (相册直看): backup last shot to FSTACK/ORIG_xxx.JPG and atomic same-dir swap into DCIM! */
+   if (mode == 6u && g_fs_dir[0] && g_fs_last_jname[0]) {
     const char *last_slot = g_fs_paths[cnt - 1u];
     char fn_bak[32], p_bak[64], p_swp[64];
     build_prefixed_name(fn_bak, "ORIG_", g_fs_last_jname, ".JPG");

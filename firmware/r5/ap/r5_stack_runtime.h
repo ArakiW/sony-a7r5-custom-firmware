@@ -6,19 +6,19 @@
 #include "r5_stack_engine.h"
 
 /* ============================================================================
- * Ver. 4.50 Standalone Stacking Suite (Placed inside 拍摄 -> 驱动模式, gid=0x05):
- *  - MID 0x63f: 智能景深合成 (Auto Focus Stacking: 15MP Fast / 61MP Full / Album View)
- *      Rows: 0x1720..0x1723 (4 rows), Res: 0x02ff4800..0x02ff4806
+ * Ver. 4.50 / 4.38 Standalone Stacking Suite (Placed inside 拍摄 -> 驱动模式, gid=0x05):
+ *  - MID 0x63f: 智能景深合成 (Auto Focus Stacking: 15MP/61MP × 柔和/标准/锐利 + Album View)
+ *      Rows: 0x1720..0x1726 (7 rows), Res: 0x02ff4800..0x02ff480f
  *  - MID 0x640: 多帧高像素合成 (Auto 4/8/12/16-Shot Pixel Shift Streaming Synthesis)
  *      Rows: 0x1730..0x1736 (7 rows), Res: 0x02ff4820..0x02ff482f
  * ============================================================================ */
 
 #define R5_FSTACK_MENU_ID          0x63fu
 #define R5_FSTACK_ROW_FIRST        0x1720u
-#define R5_FSTACK_ROW_COUNT        4u
+#define R5_FSTACK_ROW_COUNT        7u
 #define R5_FSTACK_TITLE_RESOURCE   0x02ff4800u
-#define R5_FSTACK_NAME_RESOURCE    0x02ff4801u /* +0..+3 */
-#define R5_FSTACK_HELP_RESOURCE    0x02ff4806u
+#define R5_FSTACK_NAME_RESOURCE    0x02ff4801u /* +0..+6 */
+#define R5_FSTACK_HELP_RESOURCE    0x02ff480fu
 
 #define R5_PXSHIFT_MENU_ID         0x640u
 #define R5_PXSHIFT_ROW_FIRST       0x1730u

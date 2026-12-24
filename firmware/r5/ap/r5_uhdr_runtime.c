@@ -221,6 +221,9 @@ static uint32_t g_done_count;
 static uint32_t g_media[2];
 static uint32_t g_media_gen[2];
 static uint32_t g_exp_seq;
+static uint32_t g_uhdr_wake_seq;
+
+void r5_uhdr_wake(void) { r5_futex_wake_word(&g_uhdr_wake_seq); }
 
 /* ---------------- Native Menu (0x63b) ---------------- */
 struct uhdr_pair { uint64_t key; const void *pointer; };
@@ -300,6 +303,8 @@ int r5_uhdr_menu_commit(unsigned raw) {
   r5_stack_force_pxshift_off();
   r5_vidbst_force_burst_off();
  }
+ r5_session_wake();
+ r5_uhdr_wake();
  return 0;
 }
 unsigned r5_uhdr_menu_row_available(unsigned id) {
@@ -373,7 +378,14 @@ void r5_uhdr_rows_register_extra(void *m) {
 
 const char *r5_uhdr_menu_text(unsigned id) {
  if (id == R5_UHDR_TITLE_RESOURCE) return "机内 Ultra HDR";
- if (id == R5_UHDR_NAME_RESOURCE + 0u) return "关闭";
+ if (id == R5_UHDR_NAME_RESOURCE + 0u) {
+  if (r5_uhdr_menu_blocked()) {
+   if (r5_native_pxshift_mode_get() != 0u) return "锁:需关像素转换";
+   if (r5_native_drive_mode_get() == 10u)  return "锁:需关对焦包围";
+   return "锁:需设RAW+JPG";
+  }
+  return "关闭";
+ }
  if (id == R5_UHDR_NAME_RESOURCE + 1u) return "夜景纯净HDR(15MP)";
  if (id == R5_UHDR_NAME_RESOURCE + 2u) return "快速高光+2档(61MP)";
  if (id == R5_UHDR_NAME_RESOURCE + 3u) return "快速高光+1.5档(61MP)";
@@ -468,6 +480,7 @@ void r5_uhdr_media(uint32_t slot, uint32_t status, uint32_t drive) {
  if (LOAD(&g_media[slot]) != v) {
   STORE(&g_media[slot], v);
   __atomic_fetch_add(&g_media_gen[slot], 1u, __ATOMIC_RELEASE);
+  r5_uhdr_wake();
  }
 }
 
@@ -477,6 +490,8 @@ void r5_uhdr_inbound(const uint8_t *p, uint32_t source) {
  r5ss_exposure e;
  if (r5ss_parse_exposure(p, r5_osal_msg_size(p), source, &e)) {
   __atomic_fetch_add(&g_exp_seq, 1u, __ATOMIC_RELEASE);
+  r5_pro_on_exposure();
+  r5_uhdr_wake();
  }
 }
 
@@ -491,9 +506,14 @@ struct uhdr_ctx {
  void *(*alloc_fn)(size_t);
  void (*free_fn)(void *);
  flush_fn flush;
+ clock_fn clk;
+ sleep_fn slp;
  uint32_t start_epoch;
+ uint32_t exp_seq_snap;
  int require_uhdr;
 };
+
+static uint64_t now_ms_u(clock_fn clk);
 
 static int cb_open_ro(void *c, const char *p, uint64_t *h) { (void)c; return r5_native_fsys_open(p, 1u, h); }
 static int cb_open_wo(void *c, const char *p, uint64_t *h) { (void)c; return r5_native_fsys_open(p, 0x0eu, h); }
@@ -506,7 +526,31 @@ static void *cb_alloc(void *c, size_t n) { struct uhdr_ctx *u = c; return u->all
 static void cb_free(void *c, void *p) { struct uhdr_ctx *u = c; u->free_fn(p); }
 static int cb_alive(void *c) {
  struct uhdr_ctx *u = c;
- return r5_session_current() && r5_session_epoch() == u->start_epoch && (!u->require_uhdr || LOAD(&g_mode) != 0u);
+ if (!r5_session_current() || r5_session_epoch() != u->start_epoch ||
+     (u->require_uhdr && LOAD(&g_mode) == 0u)) return 0;
+ /* Ver. 4.38 Capture-Priority Auto-Pause: whenever new shutter exposures arrive during
+  * heavy UHDR/MEXP/FSTACK work, pause cleanly in 150ms sleeps until shutter is quiet
+  * for 1500ms so Sony's capture buffer & libfsys SD bus NEVER starve or stall. */
+ uint32_t cur = LOAD(&g_exp_seq);
+ if (cur != u->exp_seq_snap && u->clk && u->slp) {
+  uint64_t qstart = now_ms_u(u->clk);
+  u->exp_seq_snap = cur;
+  const struct timespec_u yslp = { 0, 150000000 }; /* 150 ms yield */
+  for (;;) {
+   (void)u->slp(&yslp, 0);
+   if (!r5_session_current() || r5_session_epoch() != u->start_epoch ||
+       (u->require_uhdr && LOAD(&g_mode) == 0u)) return 0;
+   uint32_t nseq = LOAD(&g_exp_seq);
+   uint64_t tnow = now_ms_u(u->clk);
+   if (nseq != u->exp_seq_snap) {
+    u->exp_seq_snap = nseq;
+    qstart = tnow;
+   } else if (tnow >= qstart && (tnow - qstart) >= 1500u) {
+    break;
+   }
+  }
+ }
+ return 1;
 }
 
 static flush_fn g_worker_flush;
@@ -704,52 +748,66 @@ static void *r5_uhdr_thread_main(void *arg) {
  uint32_t hwm_valid[2] = { 0, 0 };
  uint32_t hwm_dir[2] = { 0, 0 }, hwm_file[2] = { 0, 0 };
  uint32_t hwm_arw_dir[2] = { 0, 0 }, hwm_arw_file[2] = { 0, 0 };
+ uint32_t arw_wait_key[2] = { 0, 0 };
+ uint64_t arw_wait_t0[2]  = { 0, 0 };
+ uint32_t done_keys[16] = { 0 };
+ uint8_t  done_slot[16] = { 0 };
+ uint32_t done_wr = 0;
  uint32_t last_exp_seq = LOAD(&g_exp_seq);
  uint64_t last_exp_ms = 0;
  uint64_t last_stack_poll_ms = 0;
- uint64_t last_media_probe_ms = now_ms_u(clk);
+ uint64_t session_start_ms = now_ms_u(clk);
+ uint64_t last_media_probe_ms = session_start_ms;
  uint32_t ever_seen_slots = 0;
  uint32_t recovered_slots = 0;
  int pending = 0;
  uint32_t boot_logged_mask = 0;
 
- const struct timespec_u tick_slp = { 0, 200000000 }; /* 200 ms */
- const struct timespec_u spot_slp = { 0, 120000000 }; /* 120 ms when Spot Meter active */
- const struct timespec_u stab_slp = { 0, 400000000 }; /* 400 ms */
+ const struct timespec_u stab_slp = { 0, 350000000 }; /* 350 ms file-size stability gate */
 
  for (;;) {
+  uint32_t wseq = LOAD(&g_uhdr_wake_seq);
   if (!r5_session_current()) {
    pending = 0;
-   (void)slp(&tick_slp, 0);
+   r5_futex_wait_word(&g_uhdr_wake_seq, wseq, 1000u, (int (*)(const void *, void *))slp);
    continue;
   }
   uint32_t epoch = r5_session_epoch();
   if (epoch != last_epoch) {
    last_epoch = epoch;
+   session_start_ms = now_ms_u(clk);
+   last_media_probe_ms = session_start_ms;
    hwm_valid[0] = hwm_valid[1] = 0;
+   arw_wait_key[0] = arw_wait_key[1] = 0;
+   for (unsigned i = 0; i < 16u; i++) { done_keys[i] = 0; done_slot[i] = 0; }
+   done_wr = 0;
    last_exp_seq = LOAD(&g_exp_seq);
    pending = 0;
    r5_stack_reset_session();
   }
 
-  /* Poll CP live Spot Luminance + msaout WB telemetry whenever Spot Meter is enabled */
+  /* Poll CP live Spot Luminance + msaout WB telemetry whenever Spot Meter is enabled (5 Hz) */
   r5_pro_spot_poll();
 
-  /* Auto-recover SD media after Auto Power Off sleep/wake or USB MSC unplug:
-   * Sony clears g_media[s] on unmount and does not always re-fire the media hook on resume. */
+  /* Auto-recover SD media after Auto Power Off sleep/wake or USB MSC unplug, without endlessly
+   * probing an empty second slot on single-card setups (stops after 12s if slot was never seen). */
   {
    uint64_t pnow = now_ms_u(clk);
    uint32_t m0 = LOAD(&g_media[0]), m1 = LOAD(&g_media[1]);
    if (m0 & 0x100u) ever_seen_slots |= 1u;
    if (m1 & 0x100u) ever_seen_slots |= 2u;
+   int early_win = (pnow < session_start_ms + 12000u);
+   uint32_t probe_mask = 0u;
+   if (!(m0 & 0x100u) && (early_win || (ever_seen_slots & 1u))) probe_mask |= 1u;
+   if (!(m1 & 0x100u) && (early_win || (ever_seen_slots & 2u))) probe_mask |= 2u;
    int need_fast = (!(m0 & 0x100u) && !(m1 & 0x100u)) ||
                    (!(m0 & 0x100u) && (ever_seen_slots & 1u)) ||
                    (!(m1 & 0x100u) && (ever_seen_slots & 2u));
    uint64_t probe_iv = need_fast ? 2000u : 10000u;
-   if ((!(m0 & 0x100u) || !(m1 & 0x100u)) && pnow >= last_media_probe_ms + probe_iv) {
+   if (probe_mask && pnow >= last_media_probe_ms + probe_iv) {
     last_media_probe_ms = pnow;
     for (unsigned s = 0; s < 2u; s++) {
-     if (LOAD(&g_media[s]) & 0x100u) continue;
+     if (!(probe_mask & (1u << s)) || (LOAD(&g_media[s]) & 0x100u)) continue;
      char pdrv = (s == 0u) ? 'A' : 'B';
      char pdname[12] = {0};
      uint32_t pdnum = 0;
@@ -798,7 +856,7 @@ static void *r5_uhdr_thread_main(void *arg) {
       LOAD(&g_mode), hwm_dir[s], hwm_file[s], LOAD(&g_badge_cnt),
       r5_stack_fstack_mode(), r5_stack_pxshift_mode()
      };
-     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_431", 0, 0, bv, 6)) {
+     if (!hdr_log((unsigned)drv, fls, "BUILD_R5UHDR_439", 0, 0, bv, 6)) {
       boot_logged_mask |= dbit;
      }
     } else if (dbit) {
@@ -833,13 +891,13 @@ static void *r5_uhdr_thread_main(void *arg) {
   int want_fs  = (r5_stack_fstack_mode() != 0u) && !r5_fstack_menu_blocked();
   int want_ps  = (r5_stack_pxshift_mode() != 0u) && !r5_pxshift_menu_blocked();
 
-  /* Always build dynamic IO vtable once per wake when Focus Stack idle flush might fire */
+  /* Only build dynamic IO vtable and tick Focus Stack when an active burst is being collected */
   uint64_t now = now_ms_u(clk);
-  if (want_fs) {
+  if (want_fs && r5_stack_collecting_active((uint32_t)now)) {
    for (unsigned s = 0; s < 2u; s++) {
     uint32_t mv = LOAD(&g_media[s]);
     if ((mv & 0x100u) && hwm_valid[s]) {
-     struct uhdr_ctx uctx = { alloc_fn, free_fn, fls, epoch, 0 };
+     struct uhdr_ctx uctx = { alloc_fn, free_fn, fls, clk, slp, epoch, last_exp_seq, 0 };
      uintptr_t p0=(uintptr_t)cb_open_ro, p1=(uintptr_t)cb_open_wo, p2=(uintptr_t)cb_read,
                p3=(uintptr_t)cb_write, p4=(uintptr_t)cb_seek, p5=(uintptr_t)cb_flush,
                p6=(uintptr_t)cb_close, p7=(uintptr_t)cb_alloc, p8=(uintptr_t)cb_free,
@@ -860,20 +918,25 @@ static void *r5_uhdr_thread_main(void *arg) {
 
   if (!mode && !want_pro && !want_fs && !want_ps) {
    pending = 0;
-   (void)slp(r5_pro_any_overlay_active() ? &spot_slp : &tick_slp, 0);
+   uint32_t wait_ms = r5_pro_spot_enabled() ? 200u : 1000u;
+   r5_futex_wait_word(&g_uhdr_wake_seq, wseq, wait_ms, (int (*)(const void *, void *))slp);
    continue;
   }
 
-  /* Keep polling during active 16-shot (2GB) buffer flush or periodic 2s safety check */
-  if ((want_ps || want_fs) && !pending &&
-      (r5_stack_collecting_active((uint32_t)now) || (now >= last_stack_poll_ms + 2000u))) {
-   pending = 1;
-   last_stack_poll_ms = now;
+  /* Keep polling ONLY while actively collecting a multi-shot FS/PS stack (auto-expires 12s/25s).
+   * Never scan SD cards on a timer while idle — new shots always wake immediately via g_exp_seq! */
+  if ((want_ps || want_fs) && !pending && r5_stack_collecting_active((uint32_t)now)) {
+   if (now >= last_stack_poll_ms + 800u) {
+    pending = 1;
+    last_stack_poll_ms = now;
+   }
   }
 
-  uint64_t quiet_ms = (want_pro || want_fs || want_ps) ? 600u : 2500u;
+  uint64_t quiet_ms = want_pro ? (r5_pro_mexp_is_armed() ? 1500u : 500u)
+                               : ((want_fs || want_ps) ? 800u : 2500u);
   if (!pending || (now >= last_exp_ms && now - last_exp_ms < quiet_ms)) {
-   (void)slp(r5_pro_any_overlay_active() ? &spot_slp : &tick_slp, 0);
+   uint32_t wait_ms = pending ? 300u : (r5_pro_spot_enabled() ? 200u : 1000u);
+   r5_futex_wait_word(&g_uhdr_wake_seq, wseq, wait_ms, (int (*)(const void *, void *))slp);
    continue;
   }
 
@@ -894,7 +957,7 @@ static void *r5_uhdr_thread_main(void *arg) {
    if (find_newest_dcf_dir(drv, finfo, dname, &dnum)) continue;
 
    /* Build dynamic IO vtable (ADRP+ADD, zero ABS64 rodata relocations) */
-   struct uhdr_ctx uctx = { alloc_fn, free_fn, fls, epoch, 0 };
+   struct uhdr_ctx uctx = { alloc_fn, free_fn, fls, clk, slp, epoch, last_exp_seq, 0 };
    uintptr_t p0=(uintptr_t)cb_open_ro, p1=(uintptr_t)cb_open_wo, p2=(uintptr_t)cb_read,
              p3=(uintptr_t)cb_write, p4=(uintptr_t)cb_seek, p5=(uintptr_t)cb_flush,
              p6=(uintptr_t)cb_close, p7=(uintptr_t)cb_alloc, p8=(uintptr_t)cb_free,
@@ -946,6 +1009,22 @@ static void *r5_uhdr_thread_main(void *arg) {
    if (dnum < hwm_dir[s]) { hwm_dir[s] = dnum; hwm_file[s] = 0; }
    if (scan_dcf_files(drv, dname, dnum, finfo, hwm_dir[s], hwm_file[s], 0, 0, jname, &fnum)) continue;
 
+   /* Cross-slot dual-card dedup: if the other SD slot already processed this exact (dnum, fnum),
+    * skip in 0ms to prevent 2x UHDR CPU/SD load and MEXP cross-card state corruption! */
+   uint32_t shot_key = ((dnum & 0xffffu) << 16) | (fnum & 0xffffu);
+   if (shot_key != 0u) {
+    int dup_other = 0;
+    for (unsigned di = 0; di < 16u; di++) {
+     if (done_keys[di] == shot_key && done_slot[di] != (uint8_t)s) { dup_other = 1; break; }
+    }
+    if (dup_other) {
+     hwm_dir[s] = dnum; hwm_file[s] = fnum;
+     arw_wait_key[s] = 0;
+     did_any = 1;
+     continue;
+    }
+   }
+
    /* Found candidate new JPG: check paired ARW (same 8-char stem) */
    char aname[16]; copy_str(aname, jname, 16);
    aname[9] = 'A'; aname[10] = 'R'; aname[11] = 'W';
@@ -956,14 +1035,31 @@ static void *r5_uhdr_thread_main(void *arg) {
    uint64_t jsz1 = 0, asz1 = 0, jsz2 = 0, asz2 = 0;
    if (stat_size(stf, jpg_path, &jsz1) || jsz1 < 4096u) continue;
    int has_arw = (!stat_size(stf, arw_path, &asz1) && asz1 >= 65536u);
+   if (mode && !has_arw && r5_native_file_format_get() == 1u) {
+    /* Ver. 4.38 .JPG-before-.ARW race fix: Sony finishes 15MB .JPG seconds before 125MB .ARW
+     * during bursts/slow cards. Wait up to 15s for paired .ARW instead of skipping immediately! */
+    uint64_t wnow = now_ms_u(clk);
+    if (arw_wait_key[s] != shot_key) {
+     arw_wait_key[s] = shot_key;
+     arw_wait_t0[s] = wnow;
+     did_any = 1;
+     break;
+    }
+    if (wnow >= arw_wait_t0[s] && (wnow - arw_wait_t0[s]) < 15000u) {
+     did_any = 1;
+     break;
+    }
+   }
+   arw_wait_key[s] = 0;
    if (!want_pro && !want_fs && !has_arw) {
-    /* JPG-only shot with no Pro/FocusStack job enabled: advance HWM cleanly and log */
+    /* JPG-only shot (or 15s ARW timeout) with no Pro/FocusStack job enabled: advance HWM cleanly */
     hwm_dir[s] = dnum; hwm_file[s] = fnum;
+    done_keys[done_wr & 15u] = shot_key; done_slot[done_wr & 15u] = (uint8_t)s; done_wr++;
     hdr_log((unsigned)drv, fls, "UHDR_SKIP_NO_ARW", jname, 0, &dnum, 1);
     did_any = 1;
     continue;
    }
-   /* Stability gate: wait 400ms and verify file sizes are unchanged & no new shot arrived */
+   /* Stability gate: wait 350ms and verify file sizes are unchanged & no new shot arrived */
    (void)slp(&stab_slp, 0);
    if (!r5_session_current() || LOAD(&g_exp_seq) != last_exp_seq) break;
    if (stat_size(stf, jpg_path, &jsz2) || jsz1 != jsz2) {
@@ -979,7 +1075,7 @@ static void *r5_uhdr_thread_main(void *arg) {
 
    /* Run fast Pro SD jobs (Phase 1 Lossless DCT Crop / Phase 3 Live Ghost & MEXP Blend) first */
    if (want_pro) {
-    r5_pro_on_new_jpg(drv, dname, jname, jpg_path, &io, pro_log_cb);
+    r5_pro_on_new_jpg(drv, dname, jname, jpg_path, has_arw, &io, pro_log_cb);
    }
    /* Feed Focus Stacking auto-collector (absorbs focus-bracketing bursts cleanly) */
    int fs_absorbed = 0;
@@ -989,6 +1085,7 @@ static void *r5_uhdr_thread_main(void *arg) {
    }
    if (!mode || !has_arw || fs_absorbed) {
     hwm_dir[s] = dnum; hwm_file[s] = fnum;
+    done_keys[done_wr & 15u] = shot_key; done_slot[done_wr & 15u] = (uint8_t)s; done_wr++;
     if (mode && !has_arw && !fs_absorbed) hdr_log((unsigned)drv, fls, "UHDR_SKIP_NO_ARW", jname, 0, &dnum, 1);
     did_any = 1;
     break;
@@ -1029,7 +1126,7 @@ static void *r5_uhdr_thread_main(void *arg) {
    int rn_rc = 0;
 
    int size_ok = hdr15 ? (stats.out_bytes >= 32768u && stats.gm_bytes > 512u) : (stats.out_bytes > jsz1);
-   if (rc == R5_UHDR_OK && r5_session_current() && (!inplace || LOAD(&g_exp_seq) == last_exp_seq)) {
+   if (rc == R5_UHDR_OK && r5_session_current()) {
     if (size_ok) {
      (void)r5_native_fsys_remove(dst_path);
      /* Sony Fsys_Rename(old_full_path, new_basename) prepends dirname(old_full_path) to arg2! */
@@ -1049,6 +1146,7 @@ static void *r5_uhdr_thread_main(void *arg) {
 
    if (rc == R5_UHDR_OK) {
     hwm_dir[s] = dnum; hwm_file[s] = fnum;
+    done_keys[done_wr & 15u] = shot_key; done_slot[done_wr & 15u] = (uint8_t)s; done_wr++;
     r5_uhdr_badge_add(dnum, fnum);
     STORE(&g_cfg_dirty, 1u);
     __atomic_fetch_add(&g_done_count, 1u, __ATOMIC_RELEASE);
@@ -1063,6 +1161,7 @@ static void *r5_uhdr_thread_main(void *arg) {
     /* Do NOT advance HWM on cancel so it retries after wake */
    } else {
     hwm_dir[s] = dnum; hwm_file[s] = fnum;
+    done_keys[done_wr & 15u] = shot_key; done_slot[done_wr & 15u] = (uint8_t)s; done_wr++;
     if (rc == R5_UHDR_ALREADY_HDR) {
      r5_uhdr_badge_add(dnum, fnum);
      STORE(&g_cfg_dirty, 1u);
@@ -1076,8 +1175,19 @@ static void *r5_uhdr_thread_main(void *arg) {
    did_any = 1;
    break; /* Re-check exposures before next file in a burst */
   }
-  if (!did_any && LOAD(&g_exp_seq) == last_exp_seq && !r5_stack_collecting_active((uint32_t)now_ms_u(clk))) pending = 0;
-  (void)slp(r5_pro_any_overlay_active() ? &spot_slp : &tick_slp, 0);
+  {
+   uint64_t end_now = now_ms_u(clk);
+   uint64_t flush_win = want_ps ? 20000u : 8000u;
+   int wait_sd_flush = (end_now >= last_exp_ms) && ((end_now - last_exp_ms) < flush_win);
+   if (!did_any && !wait_sd_flush && LOAD(&g_exp_seq) == last_exp_seq &&
+       !r5_stack_collecting_active((uint32_t)end_now)) {
+    pending = 0;
+   }
+  }
+  {
+   uint32_t wait_ms = pending ? 500u : (r5_pro_spot_enabled() ? 200u : 1000u);
+   r5_futex_wait_word(&g_uhdr_wake_seq, wseq, wait_ms, (int (*)(const void *, void *))slp);
+  }
  }
  return 0;
 }

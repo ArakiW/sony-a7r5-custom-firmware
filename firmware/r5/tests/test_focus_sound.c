@@ -40,6 +40,8 @@ static uint32_t g_shutter_vol = 5u;
 static uint32_t g_focus_vol = 5u;
 static uint32_t g_focus_sel = 0u;
 static uint32_t g_shutter_sel = 0u;
+static uint32_t g_recstart_sel = 0u, g_recstart_vol = 5u;
+static uint32_t g_recstop_sel = 0u, g_recstop_vol = 5u;
 static uint32_t g_catalog_cnt = 3u;
 static uint32_t g_rev = 0u;
 static int g_stop18_calls = 0;
@@ -180,6 +182,8 @@ void *r5_stage411_dlsym(void *h, const char *sym){
  if(!strcmp(sym, "nanosleep")) return (void *)(uintptr_t)fake_nanosleep;
  return NULL;
 }
+void r5_session_wake(void){}
+int r5_session_has_futex(void){ return 0; }
 /* Real closed-loop AP -> CP snapshot dispatch! */
 int r5_native_ap_send(void *ctx, const uint8_t *p, size_t n){
  (void)ctx;
@@ -348,6 +352,18 @@ int r5focus_volume_enqueue(unsigned s){ g_focus_vol = s; g_rev++; return 0; }
 unsigned r5focus_selected(void){ return g_focus_sel; }
 int r5focus_request(unsigned i){ g_focus_sel = i; g_rev++; return 0; }
 const char *r5focus_status(void){ return g_focus_sel ? "已启用" : "已关闭"; }
+unsigned r5recstart_volume_get(void){ return g_recstart_vol; }
+int r5recstart_volume_blocked(void){ return g_recstart_sel == 0; }
+int r5recstart_volume_enqueue(unsigned s){ g_recstart_vol = s; g_rev++; return 0; }
+unsigned r5recstart_selected(void){ return g_recstart_sel; }
+int r5recstart_request(unsigned i){ g_recstart_sel = i; g_rev++; return 0; }
+const char *r5recstart_status(void){ return g_recstart_sel ? "已启用" : "已关闭"; }
+unsigned r5recstop_volume_get(void){ return g_recstop_vol; }
+int r5recstop_volume_blocked(void){ return g_recstop_sel == 0; }
+int r5recstop_volume_enqueue(unsigned s){ g_recstop_vol = s; g_rev++; return 0; }
+unsigned r5recstop_selected(void){ return g_recstop_sel; }
+int r5recstop_request(unsigned i){ g_recstop_sel = i; g_rev++; return 0; }
+const char *r5recstop_status(void){ return g_recstop_sel ? "已启用" : "已关闭"; }
 
 /* In-memory KV store for catalog/selection/volume persistence tests */
 struct kv { char name[80]; uint8_t data[256]; size_t len; int used; };
@@ -548,12 +564,42 @@ static void test_persistence_and_menu(void){
  /* Menu registration & UI callbacks */
  g_menu_inserts = 0; g_row_inserts = 0;
  g_shutter_sel = 1; g_focus_sel = 2; g_shutter_vol = 8; g_focus_vol = 4;
+ g_recstart_sel = 3; g_recstop_sel = 1; g_recstart_vol = 7; g_recstop_vol = 2;
  r5sound_menu_register_extra(NULL);
  r5sound_rows_register_extra(NULL);
- assert(g_menu_inserts == 4);
- assert(g_row_inserts == (int)(R5SOUND_ROW_COUNT + R5SOUND_VOLUME_ROW_COUNT + R5FOCUS_ROW_COUNT + R5FOCUS_VOLUME_ROW_COUNT));
+ assert(g_menu_inserts == 8);
+ assert(g_row_inserts == (int)(R5SOUND_ROW_COUNT + R5SOUND_VOLUME_ROW_COUNT + R5FOCUS_ROW_COUNT + R5FOCUS_VOLUME_ROW_COUNT +
+                               R5RECSTART_ROW_COUNT + R5RECSTART_VOLUME_ROW_COUNT + R5RECSTOP_ROW_COUNT + R5RECSTOP_VOLUME_ROW_COUNT));
  assert(!strcmp(r5sound_menu_text(R5FOCUS_TITLE_RESOURCE), "自定义对焦音"));
  assert(!strcmp(r5sound_menu_text(R5FOCUS_VOLUME_TITLE_RESOURCE), "自定义对焦音量"));
+ assert(!strcmp(r5sound_menu_text(R5RECSTART_TITLE_RESOURCE), "自定义开始录像音"));
+ assert(!strcmp(r5sound_menu_text(R5RECSTART_VOLUME_TITLE_RESOURCE), "自定义开始录像音量"));
+ assert(!strcmp(r5sound_menu_text(R5RECSTOP_TITLE_RESOURCE), "自定义停止录像音"));
+ assert(!strcmp(r5sound_menu_text(R5RECSTOP_VOLUME_TITLE_RESOURCE), "自定义停止录像音量"));
+ assert(!strcmp(r5sound_menu_text(R5RECSTART_NAME_RESOURCE + 3u), "leica"));
+ assert(!strcmp(r5sound_menu_text(R5RECSTOP_VOLUME_NAME_RESOURCE + 1u), "20%"));
+ /* Verify Still-only (0x456) vs Movie/S&Q-only (0x457) visibility masks */
+ uint32_t w2c_still, w38_still, w2c_movie, w38_movie;
+ memcpy(&w2c_still, r5sound_menu_descriptor + 0x2c, 4);
+ memcpy(&w38_still, r5sound_menu_descriptor + 0x38, 4);
+ memcpy(&w2c_movie, r5recstart_menu_descriptor + 0x2c, 4);
+ memcpy(&w38_movie, r5recstart_menu_descriptor + 0x38, 4);
+ assert(w2c_still == 0u && w38_still == 0x10001u);
+ assert(w2c_movie == 0x10001u && w38_movie == 0u);
+ assert(r5recstart_menu_selected() == 3u && r5recstop_menu_selected() == 1u);
+ assert(r5recstart_volume_menu_get() == 6u && r5recstop_volume_menu_get() == 1u);
+ assert(r5recstart_menu_commit(R5RECSTART_ROW_FIRST + 2u) == 0 && g_recstart_sel == 2u);
+ assert(r5recstop_volume_menu_commit(R5RECSTOP_VOLUME_ROW_FIRST + 8u) == 0 && g_recstop_vol == 9u);
+ /* Independent REC Start/Stop eMMC persistence */
+ assert(r5recstart_selection_save(&st, &cat, 2u) == 0);
+ assert(r5recstart_volume_save(&st, 6u) == 0);
+ assert(r5recstop_selection_save(&st, &cat, 1u) == 0);
+ assert(r5recstop_volume_save(&st, 4u) == 0);
+ unsigned rs_sel = 0, rs_vol = 0, rp_sel = 0, rp_vol = 0;
+ assert(r5recstart_selection_load(&st, &cat, &rs_sel) == 0 && rs_sel == 2u);
+ assert(r5recstart_volume_load(&st, &rs_vol) == 0 && rs_vol == 6u);
+ assert(r5recstop_selection_load(&st, &cat, &rp_sel) == 0 && rp_sel == 1u);
+ assert(r5recstop_volume_load(&st, &rp_vol) == 0 && rp_vol == 4u);
  assert(!strcmp(r5sound_menu_text(R5FOCUS_NAME_RESOURCE), "关闭"));
  assert(!strcmp(r5sound_menu_text(R5FOCUS_NAME_RESOURCE + 2u), "taffy"));
  assert(!strcmp(r5sound_menu_text(R5FOCUS_VOLUME_NAME_RESOURCE + 3u), "40%"));
@@ -710,12 +756,64 @@ static void test_rapid_switch_busy_bind17_and_stop18_preempt(void){
  printf("[PASS] test_rapid_switch_busy_bind17_and_stop18_preempt\n");
 }
 
+static void test_op7_gain_only_and_burst_bind_modes(void){
+ reset_sim();
+ assert(r5ss_bridge_bind_epoch(1u) == 0);
+ static uint8_t pcm1[3200 + 64], pcm2[4800 + 64];
+ memset(pcm1, 0x33, 3200); memset(pcm1 + 3200, 0, 64);
+ memset(pcm2, 0x77, 4800); memset(pcm2 + 4800, 0, 64);
+
+ r5ss_native_backend fb = {0};
+ uint32_t tok18 = 0;
+ assert(r5ss_native_first_owner18(&tok18) == 0);
+ assert(r5ss_backend_first_authorize(&fb, tok18) == 0);
+
+ /* 1. Install with bind_mode=2 (Movie REC Stop: OP7 gain-only, NO kind4->18 redirect!) */
+ assert(r5ss_backend_stage(&fb, 1u, pcm1, 3200u, 3200u + 64u, 7u) == 0);
+ assert(r5ss_focus_install_mode(&fb, 1u, 2u) == R5SS_OK);
+ assert(fb.registered == 1u && fb.focus_bind_mode == 2u && g_bind18.valid == 2u);
+ /* Gain scalar returns 7u (unity) for AP sysnd_start caller 0x6550fb! */
+ assert(r5ss_cp_gain_scalar(3u, 18u, g_reg[18].d, 0x6550fbu) == 7u);
+ /* PIN Start(4) MUST NOT redirect to 18 in Movie REC Stop mode! */
+ uint8_t pin4[12] = {1, 0, 4, 0};
+ r5ss_cp_focus_pin_hook(NULL, pin4);
+ assert(pin4[2] == 4u && g_pin_orig_last_kind == 4u);
+ r5ss_cp_completion_hook(NULL, 0u);
+ /* PIN Stop(4) while kind18 is actively playing MUST NOT hijack kind18 in Movie mode! */
+ g_cur_active = 1u; g_cur_kind = 18u;
+ uint8_t stop4[12] = {2, 0, 4, 0};
+ r5ss_cp_focus_pin_hook(NULL, stop4);
+ assert(stop4[2] == 4u);
+ g_cur_active = 0u; g_cur_kind = 0u;
+
+ /* 2. Install with bind_mode=0 (Still Hi/Hi+ burst fallback: DMM hot, unbound!) */
+ assert(r5ss_backend_stage(&fb, 2u, pcm2, 4800u, 4800u + 64u, 5u) == 0);
+ assert(r5ss_focus_install_mode(&fb, 2u, 0u) == R5SS_BUSY); /* unbind */
+ assert(r5ss_focus_install_mode(&fb, 2u, 0u) == R5SS_BUSY); /* idle 1 */
+ assert(r5ss_focus_install_mode(&fb, 2u, 0u) == R5SS_OK);   /* installed unbound! */
+ assert(fb.registered == 1u && fb.focus_unbound == 1u && fb.focus_bind_mode == 0u && g_bind18.valid == 0u);
+ uint8_t pin4b[12] = {1, 0, 4, 0};
+ r5ss_cp_focus_pin_hook(NULL, pin4b);
+ assert(pin4b[2] == 4u && g_pin_orig_last_kind == 4u);
+ r5ss_cp_completion_hook(NULL, 0u);
+
+ /* 3. Instant zero-DMM rebind via OP5 when leaving Hi/Hi+ burst -> kind4->18 active again! */
+ assert(r5ss_native_focus_bind18_mode(fb.cp.physical, fb.installed_bytes, 0u) == 0);
+ assert(g_bind18.valid == 1u);
+ uint8_t pin4c[12] = {1, 0, 4, 0};
+ r5ss_cp_focus_pin_hook(NULL, pin4c);
+ assert(pin4c[2] == 18u && g_pin_orig_last_kind == 18u);
+ r5ss_cp_completion_hook(NULL, 0u);
+ printf("[PASS] test_op7_gain_only_and_burst_bind_modes\n");
+}
+
 int main(void){
  test_cp_redirect_gain_completion();
  test_dual_slot_preemption_and_resume();
  test_persistence_and_menu();
  test_preempt_stale_buffer_and_busy_bind();
  test_rapid_switch_busy_bind17_and_stop18_preempt();
+ test_op7_gain_only_and_burst_bind_modes();
  printf("ALL FOCUS SOUND CLOSED-LOOP TESTS PASS\n");
  return 0;
 }

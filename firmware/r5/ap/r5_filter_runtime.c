@@ -50,8 +50,18 @@ static uint32_t get32(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|
 static void put32(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint32_t wire_crc(const uint8_t *p,size_t n){uint32_t c=~0u;for(size_t i=0;i<n;i++){c^=(i>=28&&i<32)?0:p[i];for(unsigned b=0;b<8;b++)c=(c>>1)^(0xedb88320u&(0u-(c&1u)));}return ~c;}
 static int current(void){return LOAD(&ready)&&r5_session_current();}
-static clock_fn clock_source(void){return (clock_fn)r5_stage411_dlsym(0,"clock_gettime");}
-static sleep_fn sleep_source(void){return (sleep_fn)r5_stage411_dlsym(0,"nanosleep");}
+static clock_fn cached_clock;
+static sleep_fn cached_sleep;
+static clock_fn clock_source(void){
+    clock_fn f=LOAD(&cached_clock);
+    if(!f){f=(clock_fn)r5_stage411_dlsym(0,"clock_gettime");if(f)STORE(&cached_clock,f);}
+    return f;
+}
+static sleep_fn sleep_source(void){
+    sleep_fn f=LOAD(&cached_sleep);
+    if(!f){f=(sleep_fn)r5_stage411_dlsym(0,"nanosleep");if(f)STORE(&cached_sleep,f);}
+    return f;
+}
 static int now(clock_fn f,uint64_t *out){struct time_value t;
     if(!f||f(1,&t)||t.sec<0||t.ns<0||t.ns>=1000000000||(uint64_t)t.sec>(UINT64_MAX-10000)/1000)return -1;
     *out=(uint64_t)t.sec*1000+(uint64_t)t.ns/1000000;return 0;
@@ -83,7 +93,7 @@ int r5_filter_request(unsigned n){
     if(n>R5F_SLOTS||!current()||(n&&!(r5_filter_available_mask()&(1u<<(n-1)))))return -1;
     do{if(state==1||state==4)return -1;}while(!CAS(&command_state,&state,4));
     old=LOAD(&desired);serial=(uint32_t)(old>>32);if(serial==UINT32_MAX){STORE(&command_state,3);return -1;}
-    serial++;STORE(&command_sequence,serial);STORE(&desired,((uint64_t)serial<<32)|n);STORE(&command_state,1);return 0;
+    serial++;STORE(&command_sequence,serial);STORE(&desired,((uint64_t)serial<<32)|n);STORE(&command_state,1);r5_session_wake();return 0;
 }
 void r5_filter_refresh_construct425(void *object,const void *params){
     uint32_t state=LOAD(&job_state);

@@ -21,9 +21,13 @@ COLOR_APPEND_MIDS = (
     0x641, # 屏幕校色
     0x642, # 半按高清取景
     0x638, # 副厂矫正
-    0x636, # 自定义快门音
-    0x639, # 自定义对焦音
+    0x636, # 自定义快门音 (Still-only)
+    0x639, # 自定义对焦音 (Still-only)
+    0x645, # 自定义开始录像音 (Movie/S&Q-only)
+    0x647, # 自定义停止录像音 (Movie/S&Q-only)
 )
+STILL_ONLY_MIDS = frozenset((0x636, 0x639))
+MOVIE_ONLY_MIDS = frozenset((0x645, 0x647))
 
 # Fn gid=22 (Zebra Display): append 0x63d (像素测光/色温表) right after 0x1fb
 FN22_GROUP_VA = 0x3E6F8A4
@@ -96,11 +100,14 @@ def apply_fn_patch(raw):
         assert struct.unpack_from("<I", raw, ea)[0] == exp_mid
         assert raw[ea + 4 + foff] == 0
 
+    still_flags = bytes(flags[i] if (i % 3) == 0 else 0 for i in range(60))
+    movie_flags = bytes(flags[i] if (i % 3) == 1 else 0 for i in range(60))
     out = bytearray(raw)
     struct.pack_into("<I", out, COUNT_VA, 6 + len(COLOR_APPEND_MIDS))
     for idx, mid in enumerate(COLOR_APPEND_MIDS):
         at = INSERT_VA + idx * 64
-        out[at:at + 64] = struct.pack("<I", mid) + flags
+        mflags = still_flags if mid in STILL_ONLY_MIDS else (movie_flags if mid in MOVIE_ONLY_MIDS else flags)
+        out[at:at + 64] = struct.pack("<I", mid) + mflags
     struct.pack_into("<I", out, FN22_COUNT_VA, 3)
     out[FN22_INSERT_VA:FN22_INSERT_VA + 64] = struct.pack("<I", SPOT_MID) + flags
     out[FN0_RF_VA:FN0_RF_VA + 64] = struct.pack("<I", RF_MID) + flags

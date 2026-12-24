@@ -37,6 +37,14 @@ r5_filter_menu_icon_query434:
  b.eq .Licon_focus
  cmp w1, #0x63a
  b.eq .Licon_focus
+ cmp w1, #0x645
+ b.eq .Licon_recstart
+ cmp w1, #0x646
+ b.eq .Licon_recstart
+ cmp w1, #0x647
+ b.eq .Licon_recstop
+ cmp w1, #0x648
+ b.eq .Licon_recstop
  cmp w1, #0x643
  b.eq .Licon_rawbit
  cmp w1, #0x644
@@ -85,6 +93,12 @@ r5_filter_menu_icon_query434:
  b .Lret_bank0
 .Licon_burst:
  movz w0, #0x1e7e
+ b .Lret_bank0
+.Licon_recstart:
+ movz w0, #0x1e84
+ b .Lret_bank0
+.Licon_recstop:
+ movz w0, #0x1e85
 .Lret_bank0:
  movk w0, #0x0200, lsl #16
  ret

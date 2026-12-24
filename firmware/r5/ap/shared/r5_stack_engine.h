@@ -52,8 +52,19 @@ int r5_jpg_read_stack_meta(const r5_uhdr_io *io,
 /* Standalone In-Camera Auto Focus Stacking (Nikon-style single workflow):
  *  - Fast thumbnail Sobel-NCC breathing alignment (scale + dx + dy, warm-started)
  *  - 48-byte JPEG stream-checkpoint O(1)-RAM strip-streaming (1 open FD, <= 24 MiB RAM!)
- *  - True 3-level Burt-Adelson Laplacian Pyramid focus fusion (Modified Laplacian SML^4)
+ *  - True 3-level Burt-Adelson Laplacian Pyramid focus fusion with selectable depth/sharpness:
+ *      focus_strength = 0 (Soft/Wide SML^2, r=3, anti-halo),
+ *      focus_strength = 1 (Balanced SML^4, r=2, default),
+ *      focus_strength = 2 (Sharp Macro SML^6, r=1, tightest micro-contrast).
  *  - full_res == 0 -> 15MP (1/2 anti-aliased 4x4 IDCT, ultra-fast); full_res != 0 -> 61MP */
+int r5_fstack_process_ex(const r5_uhdr_io *io,
+                         const char *const *paths,
+                         uint32_t count,
+                         int full_res,
+                         uint32_t focus_strength,
+                         const char *out_path,
+                         r5_fstack_stats *stats_out);
+
 int r5_fstack_process(const r5_uhdr_io *io,
                       const char *const *paths,
                       uint32_t count,

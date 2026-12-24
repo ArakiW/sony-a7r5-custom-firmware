@@ -17,13 +17,14 @@ from menu_parent423 import patch_menu_parent
 from patch_fn434 import apply_fn_patch
 RX,RW=0x8e90000,0x8ef0000
 CAPACITY=0x60000
-EXTRA_RX,EXTRA_BYTES=0x16d3cc0,22104
+EXTRA_RX,EXTRA_BYTES=0x16d3d20,22008
 CREATE=(0x1db602c,0x1d0ae64,0x1da5d24,0x1d0bc64,0x1df4e50,0x1d0bb84,0x1d9ba18,0x1d1574c,0x1e179e0,0x1d15664)
 DRAW=(0x1db648c,0x1da61f8,0x1df5600)
 STARTUP_HOOKS=[('startup',0x18012e4,'60a26e39'),('initial',0x34dae68,'60c21091'),('completed',0x34e5140,'60c21091'),('media',0x33c3cd4,'a003168b'),('inbound',0x3554d4c,'20008052'),('power',0x35b2a78,'fd7bbba9')]
 PLAYBACK=[(0x2dbf3b0,'aspect_native_still_size',False,'fd7bbfa9'),(0x23de638,'aspect_playback_badge',False,'00008012'),(0x23de6b8,'r5_uhdr_playback_badge',False,'00008012'),(0x23dfa30,'aspect_playback_pixels',False,'031c8252'),(0x30c6f1c,'aspect_playback_zoom_map',True,branch(0x30c6f1c,0x2dbf7f0,True).hex()),(0x249069c,'aspect_playback_zoom_policy',False,'020c80b9'),(0x2492230,'aspect_playback_zoom_domain',False,'f30b40f9')]
 FN_STILL_SITES=(0x216ec24,0x216ec50,0x2170900,0x21e2bcc,0x1f3b438,0x1fb27b8,0x1fcebdc,0x1fe2598)
 FN_MOVIE_SITES=(0x216ec04,0x216ec70,0x2170918,0x21e2be4,0x1f3b46c,0x1fb277c,0x1fcec10,0x1fe255c)
+FL23_LOAD_SITES=(0x2f3c110,0x2f3c140,0x2f3c170,0x2f7e0b8,0x2f7e0e8,0x2f7e118)
 FN_TOUCH_HOOKS=[(0x17ff6ec,'r5_fn_touch_move_down',0x16db9b0),(0x17ff714,'r5_fn_touch_press',0x16dccc0),(0x17ff93c,'r5_fn_touch_move_drag',0x16db9b0),(0x17ffa18,'r5_fn_touch_move_up',0x16db9b0),(0x17ffa40,'r5_fn_touch_release',0x16db6b0)]
 FN_VTABLE_REMAPS=[
     (0x58d6eb8,0x21701b4,'r5_fn_screen_dtor'),
@@ -123,8 +124,11 @@ def main():
     for va,symbol,bl,before in PLAYBACK:assert va not in patches;patches[va]=dict(va=va,kind='BL'if bl else'B',symbol=symbol,before=before)
     for va in FN_STILL_SITES:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol='r5_fn_still_slots',before=branch(va,0x28b1134,True).hex())
     for va in FN_MOVIE_SITES:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol='r5_fn_movie_slots',before=branch(va,0x28b115c,True).hex())
+    for va in FL23_LOAD_SITES:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol='r5_fl23_load_hook',before=branch(va,0x2f30ee4,True).hex())
     assert 0x21e4b24 not in patches;patches[0x21e4b24]=dict(va=0x21e4b24,kind='BL',symbol='r5_fn_setting_commit',before=branch(0x21e4b24,0x21e40f0,True).hex())
     assert 0x1da5e90 not in patches;patches[0x1da5e90]=dict(va=0x1da5e90,kind='BL',symbol='r5_fn_page_badge_produce',before=branch(0x1da5e90,0x23dd818,True).hex())
+    assert 0x34c3424 not in patches;patches[0x34c3424]=dict(va=0x34c3424,kind='BL',symbol='r5_dispatch_rec_start_gate',before=branch(0x34c3424,0x2dc363c,True).hex())
+    assert 0x34ec590 not in patches;patches[0x34ec590]=dict(va=0x34ec590,kind='BL',symbol='r5_dispatch_rec_stop_gate',before=branch(0x34ec590,0x2dc363c,True).hex())
     for va,symbol,orig in FN_TOUCH_HOOKS:assert va not in patches;patches[va]=dict(va=va,kind='BL',symbol=symbol,before=branch(va,orig,True).hex())
     for row in patches.values():
         va=row['va'];after=branch(va,symbols[row['symbol']],row['kind']=='BL')if row['kind']in ['B','BL']else bytes.fromhex(row['after']);edit(off(va),after,bytes.fromhex(row['before']),row.get('reason',row.get('symbol','')))
@@ -139,8 +143,8 @@ def main():
         edit(rel['sh_offset']+i*24+16,struct.pack('<q',symbols[symbol]),struct.pack('<q',addend),symbol)
     audit=dict(rx=RX,rw=RW,rx_bytes=len(code),bss_bytes=memory,symbols=symbols,relocations=relocations,sections=sections)
     image,rows,menu_report=patch_menu_parent(image,rxfile,code,audit,rx_capacity=CAPACITY);changes+=rows
-    plt=elf.get_section_by_name('.rela.plt');assert EXTRA_RX==plt['sh_addr']+360 and EXTRA_BYTES==plt['sh_size']-360
-    edit(plt['sh_offset']+360,extra['data'])
+    plt=elf.get_section_by_name('.rela.plt');assert EXTRA_RX==plt['sh_addr']+456 and EXTRA_BYTES==plt['sh_size']-456
+    edit(plt['sh_offset']+456,extra['data'])
     # Ver. 4.18 Cinema Line Big 6 Home Screen unlock (3 bytes, Arcane Lantern / lynchseattle)
     for b6va in (0x3efef62, 0x3efef63, 0x3efef67):
         edit(off(b6va), b'\x01', b'\x00', f'big6_{b6va:#x}')
@@ -211,25 +215,25 @@ def main():
         0x03fddb18, 0x03fe0e98, 0x03fe3498, 0x03fe3598, 0x03fe5e18, 0x03fe5f18,
     ):
         edit(off(rva), bytes.fromhex('cf040000'), bytes.fromhex('5c040000'), f'popup_hs10bit_row_{rva:#x}')
-    # Preserve native secondary identity for all 16 registered private menu IDs (0x635..0x644).
+    # Preserve native secondary identity for all 20 registered private menu IDs (0x635..0x648).
     at=align(menu_report['final_rx_bytes'],16);wrapper=RX+at;entry=0x1bd2020
     delta=(0x5959000//4096)-((wrapper+20)//4096);assert -(1<<20)<=delta<(1<<20)
     adrp=0x90000000|((delta&3)<<29)|(((delta>>2)&0x7ffff)<<5)
     secondary=struct.pack('<5I',
         0x51000029|(0x635<<10),  # +0x00: sub w9, w1, #0x635
-        0x7100013f|(15<<10),     # +0x04: cmp w9, #15 (0x635..0x644)
+        0x7100013f|(19<<10),     # +0x04: cmp w9, #19 (0x635..0x648)
         0x54000068,              # +0x08: b.hi +12 (wrapper+20)
         0x2a0103e0,              # +0x0c: mov w0, w1
         0xd65f03c0               # +0x10: ret
     )+struct.pack('<I',adrp)+branch(wrapper+24,entry+4)
-    # Whitelist active custom Fn slot values (0x430 -> Waveform 0x443, and 0x635..0x644 incl. 0x642 S1 Hi-Res LV)
-    # in Still/Movie Fn BK4 validator (apid 0x07ad..0x07c4) while rejecting removed 0x645.
+    # Whitelist active custom Fn slot values (0x430 -> Waveform 0x443, and 0x635..0x648 incl. 0x645/0x647 REC sounds)
+    # in Still/Movie Fn BK4 validator (apid 0x07ad..0x07c4).
     fn_val_at=align(at+len(secondary),16);fn_val_va=RX+fn_val_at;fn_val_orig=0x2905360
     fn_slot_val=struct.pack('<5I',
         0x7100001f|(0x430<<10),  # +0x00: cmp w0, #0x430 (Waveform Fn slot -> MID 0x443)
         0x540000a0,              # +0x04: b.eq +20 (+0x18)
         0x51000009|(0x635<<10),  # +0x08: sub w9, w0, #0x635
-        0x7100013f|(15<<10),     # +0x0c: cmp w9, #15 (0x635..0x644)
+        0x7100013f|(19<<10),     # +0x0c: cmp w9, #19 (0x635..0x648)
         0x54000049,              # +0x10: b.ls +8  (+0x18)
     )+branch(fn_val_va+20,fn_val_orig,False)+struct.pack('<2I',0x52800020,0xd65f03c0)
     # Ver. 4.18 VFX MLUT HAITA validator stubs (cmp w0, #lim; cset w0, lo; ret) for 11 LUT APIDs

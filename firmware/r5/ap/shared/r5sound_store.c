@@ -9,7 +9,7 @@ extern int r5_native_fsys_close(uint64_t);
 #define WFLAGS (RFLAGS|1|0x40|0x80)
 static int safe(const char*n){
  unsigned len=0;if(!n)return 0;while(len<76&&n[len])len++;
- if(len==11&&(!memcmp(n,"R5SOUND.IDX",11)||!memcmp(n,"R5SOUND.SEL",11)||!memcmp(n,"R5SOUND.VOL",11)||!memcmp(n,"R5SOUND.NEW",11)||!memcmp(n,"R5FOCUS.SEL",11)||!memcmp(n,"R5FOCUS.VOL",11)))return 1;
+ if(len==11&&(!memcmp(n,"R5SOUND.IDX",11)||!memcmp(n,"R5SOUND.SEL",11)||!memcmp(n,"R5SOUND.VOL",11)||!memcmp(n,"R5SOUND.NEW",11)||!memcmp(n,"R5FOCUS.SEL",11)||!memcmp(n,"R5FOCUS.VOL",11)||!memcmp(n,"R5RECST.SEL",11)||!memcmp(n,"R5RECST.VOL",11)||!memcmp(n,"R5RECSP.SEL",11)||!memcmp(n,"R5RECSP.VOL",11)))return 1;
  if(len!=73||memcmp(n,"R5SN_",5)||memcmp(n+69,".R5S",4))return 0;
  for(unsigned i=5;i<69;i++)if(!((n[i]>='0'&&n[i]<='9')||(n[i]>='a'&&n[i]<='f')))return 0;
  return 1;

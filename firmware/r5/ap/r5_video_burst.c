@@ -22,6 +22,7 @@ extern void r5_native_menu_insert(void *, const void *, const void *);
 extern void r5_native_row_insert(void *, const void *, const void *);
 extern unsigned r5_native_drive_mode_get(void);
 extern unsigned r5_native_pxshift_mode_get(void);
+extern void r5_native_fl23_load(void *, const uint32_t *);
 #endif
 
 #define LOAD(p)      __atomic_load_n((p), __ATOMIC_ACQUIRE)
@@ -86,7 +87,27 @@ int r5_vidbst_decode_file(const uint8_t *in, size_t len, struct r5_vidbst_file *
     return 0;
 }
 
+/* Pure host-testable FL2/FL3 boot auto-heal: stock A7R V 4.00 BACKUP.BIN ships
+ * with 0x00 (ST) in Creative Look slots 16 (FL2) and 17 (FL3). Healing 0 -> 10 (FL2)
+ * and 0 -> 11 (FL3) in RAM activates both looks with zero nflasha2 write or USB cable,
+ * while preserving any user-customized or r5-slots-flashed non-zero base look. */
+void r5_fl23_heal_slots(uint32_t dst[18], const uint32_t src[18]) {
+    for (unsigned i = 0; i < 18u; i++) dst[i] = src[i];
+    if (dst[16] == 0u) dst[16] = 10u; /* FL2 Look-Type (0x0A -> CP wire 0x13) */
+    if (dst[17] == 0u) dst[17] = 11u; /* FL3 Look-Type (0x0B -> CP wire 0x14) */
+}
+
 #ifndef R5_VIDBST_HOST_TEST
+
+void r5_fl23_load_hook(void *desc, const uint32_t *src) {
+    if (!src) {
+        r5_native_fl23_load(desc, src);
+        return;
+    }
+    uint32_t tmp[18];
+    r5_fl23_heal_slots(tmp, src);
+    r5_native_fl23_load(desc, tmp);
+}
 
 /* ---------------- Resident AP State ---------------- */
 static uint32_t g_s1hires_lv;
@@ -163,6 +184,7 @@ static int s1hires_commit(unsigned raw) {
     STORE(&g_cfg_dirty, 1u);
     STORE(&g_sync_dirty, 1u);
     __atomic_fetch_add(&g_s1hires_rev, 1u, __ATOMIC_RELEASE);
+    r5_session_wake();
     return 0;
 }
 
@@ -177,6 +199,7 @@ static int rawbit_commit(unsigned raw) {
     STORE(&g_cfg_dirty, 1u);
     STORE(&g_sync_dirty, 1u);
     __atomic_fetch_add(&g_rawbit_rev, 1u, __ATOMIC_RELEASE);
+    r5_session_wake();
     return 0;
 }
 
@@ -198,6 +221,7 @@ static int burst_commit(unsigned raw) {
         r5_stack_force_fstack_off();
         r5_stack_force_pxshift_off();
     }
+    r5_session_wake();
     return 0;
 }
 
@@ -323,7 +347,13 @@ const char *r5_vidbst_menu_text(unsigned id) {
 
     /* 0x644: Electronic Burst Boost */
     if (id == R5_BURST_TITLE_RESOURCE) return "电子连拍加速";
-    if (id == R5_BURST_NAME_RESOURCE + 0u) return "关 (原厂限速)";
+    if (id == R5_BURST_NAME_RESOURCE + 0u) {
+        if (r5_vidbst_burst_blocked()) {
+            if (r5_native_pxshift_mode_get() != 0u) return "锁:需关像素转换";
+            return "锁:需关对焦包围";
+        }
+        return "关 (原厂限速)";
+    }
     if (id == R5_BURST_NAME_RESOURCE + 1u) return "开 (电子Hi+解限)";
     if (id == R5_BURST_HELP_RESOURCE) {
         if (r5_vidbst_burst_blocked())

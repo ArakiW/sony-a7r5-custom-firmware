@@ -91,7 +91,14 @@ static const uint16_t k_movie_allowed[63] = {
 };
 
 int r5_fn_slot_allowed(uint32_t slot, int is_movie) {
-    if (slot == 0x430u || (slot >= 0x635u && slot <= 0x644u)) return 1;
+    if (slot == 0x430u) return 1;
+    if (is_movie) {
+        if (slot == 0x645u || slot == 0x647u) return 1;
+        if (slot >= 0x635u && slot <= 0x644u &&
+            slot != 0x636u && slot != 0x637u && slot != 0x639u && slot != 0x63au) return 1;
+    } else {
+        if (slot >= 0x635u && slot <= 0x644u) return 1;
+    }
     if (slot > 0xffffu) return 0;
     const uint16_t *tbl = is_movie ? k_movie_allowed : k_still_allowed;
     size_t lo = 0u, hi = is_movie ? (sizeof(k_movie_allowed) / sizeof(k_movie_allowed[0]))
@@ -154,7 +161,7 @@ void r5_fn_default_pages(uint32_t still_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
     };
     static const uint32_t k_movie_page2[R5_FN_SLOT_COUNT] = {
         0x635u, /* 自定义滤镜 */
-        0x636u, /* 自定义快门音 */
+        0x645u, /* 自定义开始录像音 */
         0x146u, /* 静音模式 */
         0x429u, /* 显示 LUT (Display LUT, MID 0x43c) */
         0x1e9u, /* 选择 LUT (Select LUT, MID 0x1f5) */
@@ -164,7 +171,7 @@ void r5_fn_default_pages(uint32_t still_p[R5_FN_PAGE_COUNT][R5_FN_SLOT_COUNT],
         0x641u, /* 屏幕校色 */
         0x63cu, /* 旁轴亮线模式 */
         0x638u, /* 副厂矫正 */
-        0x639u, /* 自定义对焦音 */
+        0x647u, /* 自定义停止录像音 */
     };
     /* Page 3 (slots 25..36): 12 Sony-verified Fn Slot Values */
     static const uint32_t k_still_page3[R5_FN_SLOT_COUNT] = {
@@ -265,6 +272,9 @@ int r5_fn_decode_cfg(const uint8_t *in,
         for (unsigned p = 0; p < R5_FN_PAGE_COUNT; p++) {
             for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
                 uint32_t v = get32_le(in + off);
+                /* Seamless Ver. 4.37 upgrade: remap old Movie shutter/focus slots to REC Start/Stop. */
+                if (v == 0x636u) v = 0x645u;
+                else if (v == 0x639u) v = 0x647u;
                 if (!r5_fn_slot_allowed(v, 1)) return -1;
                 tmp_m[p][i] = v;
                 off += 4u;
@@ -290,6 +300,8 @@ int r5_fn_decode_cfg(const uint8_t *in,
         for (unsigned p = 1u; p < R5_FN_PAGE_COUNT; p++) {
             for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
                 uint32_t v = get32_le(in + off);
+                if (v == 0x636u) v = 0x645u;
+                else if (v == 0x639u) v = 0x647u;
                 if (!r5_fn_slot_allowed(v, 1)) return -1;
                 tmp_m[p][i] = v;
                 off += 4u;
@@ -526,6 +538,7 @@ void *r5_fn_setting_commit(uint8_t *slot_desc, const uint32_t *new_mid_ptr) {
     if (apid >= 0x7adu && apid <= 0x7b8u) {
         g_fn_still[p][apid - 0x7adu] = mid;
         STORE(&g_fn_dirty, 1u);
+        r5_session_wake();
         slot_desc[0x14u] = 1u; /* notify UI observers via 0x252d80c */
         slot_desc[0x15u] = 1u; /* skip native NVRAM shadow copy */
         return slot_desc;
@@ -533,6 +546,7 @@ void *r5_fn_setting_commit(uint8_t *slot_desc, const uint32_t *new_mid_ptr) {
     if (apid >= 0x7b9u && apid <= 0x7c4u) {
         g_fn_movie[p][apid - 0x7b9u] = mid;
         STORE(&g_fn_dirty, 1u);
+        r5_session_wake();
         slot_desc[0x14u] = 1u;
         slot_desc[0x15u] = 1u;
         return slot_desc;
@@ -580,6 +594,7 @@ uint64_t r5_fn_screen_on_exit(void *self, void *arg) {
         STORE(&g_fn_screen, (void *)0);
         fn_reset_swipe();
         __atomic_fetch_add(&g_fn_ui_rev, 1u, __ATOMIC_RELEASE);
+        r5_session_wake();
     }
     return r5_fn_native_screen_on_exit(self, arg);
 }

@@ -127,7 +127,7 @@ int r5ss_backend_resume(r5ss_native_backend *b){
   r5ss_native_set_table(&remove,&status);b->last_native=status;
   if(status)return bad(b,0x84u);
  }
- b->registered=0;b->installed_generation=0;b->installed_bytes=0;b->shutter_pending_bind=0;
+ b->registered=0;b->installed_generation=0;b->installed_bytes=0;b->shutter_pending_bind=0;b->rec_mode_used=0;
  if(stale){b->cp_owned=0;b->cp=(r5ss_dmm_extent){0};b->abandoned++;}
  b->encoded=0;b->offered_generation=0;b->encoded_bytes=0;b->padded_bytes=0;
  b->fault=0;b->last_native=0;return R5SS_OK;
@@ -152,6 +152,10 @@ int r5ss_backend_poll(void *ctx){
  if(b->registered){
   int owner=r5ss_native_owner_check17(b->cp.physical,b->installed_bytes);
   if(owner)return owner<0?R5SS_NATIVE:1;
+  if(b->rec_mode_used){
+   int idle=r5ss_native_idle_check17();
+   if(idle)return idle<0?R5SS_NATIVE:1;
+  }
  }
  int r=r5ss_native_retirement_poll(R5SS_NATIVE_KIND);
  return r<0?R5SS_NATIVE:r?1:0;
@@ -190,7 +194,7 @@ int r5ss_backend_install(void *ctx,uint32_t generation){
   r5ss_table_request remove={0};remove.kind=R5SS_NATIVE_KIND;
   r5ss_native_set_table(&remove,&status);b->last_native=status;
   if(status)return bad(b,0x51u);
-  b->registered=0;b->installed_generation=0;b->installed_bytes=0;b->shutter_pending_bind=0;
+  b->registered=0;b->installed_generation=0;b->installed_bytes=0;b->shutter_pending_bind=0;b->rec_mode_used=0;
  }
  int copied=copy_staged_to_cp(b);
  if(copied)return copied;
@@ -227,7 +231,7 @@ int r5ss_backend_unload(r5ss_native_backend *b){
   if(status)return bad(b,0x72u);
   b->cp_owned=0;b->cp=(r5ss_dmm_extent){0};
  }
- b->encoded=0;b->offered_generation=0;b->encoded_bytes=0;b->padded_bytes=0;
+ b->encoded=0;b->offered_generation=0;b->encoded_bytes=0;b->padded_bytes=0;b->rec_mode_used=0;
  return R5SS_OK;
 }
 int r5ss_backend_start(void *ctx,uint32_t generation,uint32_t serial){
@@ -315,20 +319,26 @@ int r5ss_focus_resume(r5ss_native_backend *b){
   if(status)return bad(b,0x84u);
  }
  b->registered=0;b->installed_generation=0;b->installed_bytes=0;
- b->focus_unbound=0;b->focus_stop_sent=0;b->focus_idle_streak=0;b->focus_pending_bind=0;
+ b->focus_unbound=0;b->focus_stop_sent=0;b->focus_idle_streak=0;b->focus_pending_bind=0;b->focus_bind_mode=0;
  if(stale){b->cp_owned=0;b->cp=(r5ss_dmm_extent){0};b->abandoned++;}
  b->encoded=0;b->offered_generation=0;b->encoded_bytes=0;b->padded_bytes=0;
  b->fault=0;b->last_native=0;return R5SS_OK;
 }
-int r5ss_focus_install(r5ss_native_backend *b,uint32_t generation){
- if(!b||!b->session_witness||b->fault)return R5SS_NATIVE;
- if(b->installed_generation==generation&&b->registered&&!b->focus_unbound&&!b->focus_pending_bind)return R5SS_OK;
+int r5ss_focus_install_mode(r5ss_native_backend *b,uint32_t generation,uint32_t bind_mode){
+ if(!b||!b->session_witness||b->fault||bind_mode>2u)return R5SS_NATIVE;
+ if(b->installed_generation==generation&&b->registered&&!b->focus_pending_bind&&
+    b->focus_bind_mode==bind_mode&&((bind_mode==0u)==(b->focus_unbound!=0u)))return R5SS_OK;
  if(b->focus_pending_bind&&b->installed_generation==generation&&b->registered){
-  int bind_rc=r5ss_native_focus_bind18(b->cp.physical,b->installed_bytes);
+  if(bind_mode==0u){
+   b->focus_pending_bind=0;b->focus_unbound=1;b->focus_bind_mode=0;
+   b->focus_stop_sent=0;b->focus_idle_streak=0;b->imports++;b->encoded=0;
+   return R5SS_OK;
+  }
+  int bind_rc=r5ss_native_focus_bind18_mode(b->cp.physical,b->installed_bytes,bind_mode==2u);
   if(bind_rc>0)return R5SS_BUSY;
   if(bind_rc<0){b->focus_pending_bind=0;return bad(b,0x58u);}
   b->focus_pending_bind=0;
-  b->focus_unbound=0;b->focus_stop_sent=0;b->focus_idle_streak=0;
+  b->focus_unbound=0;b->focus_bind_mode=bind_mode;b->focus_stop_sent=0;b->focus_idle_streak=0;
   b->imports++;b->encoded=0;
   return R5SS_OK;
  }
@@ -341,7 +351,7 @@ int r5ss_focus_install(r5ss_native_backend *b,uint32_t generation){
   r5ss_table_request remove={0};remove.kind=R5SS_FOCUS_KIND;
   r5ss_native_set_table(&remove,&status);b->last_native=status;
   if(status)return bad(b,0x51u);
-  b->registered=0;b->installed_generation=0;b->installed_bytes=0;
+  b->registered=0;b->installed_generation=0;b->installed_bytes=0;b->focus_bind_mode=0;
  }
  int copied=copy_staged_to_cp(b);
  if(copied)return copied;
@@ -351,14 +361,22 @@ int r5ss_focus_install(r5ss_native_backend *b,uint32_t generation){
  if(status)return bad(b,0x57u);
  b->registered=1;b->installed_generation=generation;
  b->installed_bytes=b->encoded_bytes;
+ if(bind_mode==0u){
+  b->focus_pending_bind=0;b->focus_unbound=1;b->focus_bind_mode=0;
+  b->focus_stop_sent=0;b->focus_idle_streak=0;b->imports++;b->encoded=0;
+  return R5SS_OK;
+ }
  b->focus_pending_bind=1;
- int bind_rc=r5ss_native_focus_bind18(b->cp.physical,b->installed_bytes);
+ int bind_rc=r5ss_native_focus_bind18_mode(b->cp.physical,b->installed_bytes,bind_mode==2u);
  if(bind_rc>0)return R5SS_BUSY;
  if(bind_rc<0){b->focus_pending_bind=0;return bad(b,0x58u);}
  b->focus_pending_bind=0;
- b->focus_unbound=0;b->focus_stop_sent=0;b->focus_idle_streak=0;
+ b->focus_unbound=0;b->focus_bind_mode=bind_mode;b->focus_stop_sent=0;b->focus_idle_streak=0;
  b->imports++;b->encoded=0;
  return R5SS_OK;
+}
+int r5ss_focus_install(r5ss_native_backend *b,uint32_t generation){
+ return r5ss_focus_install_mode(b,generation,1u);
 }
 int r5ss_focus_unload(r5ss_native_backend *b){
  if(!b||!b->session_witness||b->fault)return R5SS_NATIVE;
@@ -380,7 +398,7 @@ int r5ss_focus_unload(r5ss_native_backend *b){
   if(status)return bad(b,0x72u);
   b->cp_owned=0;b->cp=(r5ss_dmm_extent){0};
  }
- b->focus_unbound=0;b->focus_stop_sent=0;b->focus_idle_streak=0;b->focus_pending_bind=0;
+ b->focus_unbound=0;b->focus_stop_sent=0;b->focus_idle_streak=0;b->focus_pending_bind=0;b->focus_bind_mode=0;
  b->encoded=0;b->offered_generation=0;b->encoded_bytes=0;b->padded_bytes=0;
  return R5SS_OK;
 }

@@ -61,6 +61,10 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     volume_descriptor = module_audit['symbols']['r5sound_volume_descriptor']
     focus_descriptor = module_audit['symbols']['r5focus_menu_descriptor']
     focus_volume_descriptor = module_audit['symbols']['r5focus_volume_descriptor']
+    recstart_descriptor = module_audit['symbols']['r5recstart_menu_descriptor']
+    recstart_volume_descriptor = module_audit['symbols']['r5recstart_volume_descriptor']
+    recstop_descriptor = module_audit['symbols']['r5recstop_menu_descriptor']
+    recstop_volume_descriptor = module_audit['symbols']['r5recstop_volume_descriptor']
     rela = elf.get_section_by_name('.rela.dyn')
     plt = elf.get_section_by_name('.rela.plt')
     assert rela['sh_entsize'] == plt['sh_entsize'] == 24
@@ -180,14 +184,16 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     dcal_target = DCAL_GROUP + 16 + 13*24 + 8
     s1hires_target = DCAL_GROUP + 16 + 14*24 + 8
     assert (dcal_target, s1hires_target) == (0x505f298, 0x505f2b0)
-    image, sound_changes, sound_relas = patch_sound_group(image, sound_descriptor, volume_descriptor, focus_descriptor, focus_volume_descriptor)
+    image, sound_changes, sound_relas = patch_sound_group(
+        image, sound_descriptor, volume_descriptor, focus_descriptor, focus_volume_descriptor,
+        recstart_descriptor, recstart_volume_descriptor, recstop_descriptor, recstop_volume_descriptor)
     changes.extend(sound_changes)
     new_target = GROUP+16+2*24+8
     uhdr_target = GROUP+16+3*24+8
     mexp_target = GROUP+16+4*24+8
     lenswb_target = lens_comp+0x70+3*16+8
     assert new_target == 0x5053670 and uhdr_target == 0x5053688 and mexp_target == 0x50536a0 and lenswb_target == 0x0585ae30
-    # Fifteen dyn records now consume 360 bytes (0x63c reused existing slot[24] RELA).
+    # Nineteen dyn records now consume 456 bytes (0x63c reused existing slot[24] RELA).
     added_relas = [
         (new_target, 1027, descriptor),
         (uhdr_target, 1027, uhdr_descriptor),
@@ -201,9 +207,9 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
         (dcal_target, 1027, dcal_descriptor),
         (s1hires_target, 1027, s1hires_descriptor),
     ] + list(sound_relas)
-    assert len(added_relas) == 15
+    assert len(added_relas) == 19
     added_bytes = len(added_relas) * 24
-    assert added_bytes == 360
+    assert added_bytes == 456
     patch(plt_file, old_plt)
     patch(plt['sh_offset'], b''.join(struct.pack('<QQq', *r) for r in added_relas))
     dynamic = elf.get_section_by_name('.dynamic')
@@ -229,7 +235,7 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
     else: raise AssertionError('No new RX segment')
     final = ELFFile(io.BytesIO(image))
     new_relas = list(struct.iter_unpack('<QQq', final.get_section_by_name('.rela.dyn').data()))
-    assert len(new_relas)==len(old_relas)+15
+    assert len(new_relas)==len(old_relas)+19
     assert final.get_section_by_name('.rela.plt').data()==old_plt
     assert len({a for a,_,_ in new_relas})==len(new_relas)
     report = dict(passed=True, menu_id=hex(MENU_ID), uhdr_menu_id=hex(UHDR_MENU_ID), lenswb_menu_id=hex(LENSWB_MENU_ID),
@@ -250,11 +256,15 @@ def patch_menu_parent(image, rx_file, runtime_code, module_audit, rx_capacity=65
         burst_descriptor=hex(burst_descriptor), burst_relative_target=hex(burst_target),
         count_before=7,count_after=10,new_index=2,moved_relocations=moved,
         new_relative_target=hex(new_target),new_relative_addend=hex(descriptor),
-        added_relative_entries=15,sound_menu=dict(menu_id='0x636',group='0x505fcc8',count_before=8,count_after=12,
+        added_relative_entries=19,sound_menu=dict(menu_id='0x636',group='0x505fcc8',count_before=8,count_after=16,
             descriptor=hex(sound_descriptor),relative_target=hex(sound_relas[0][0]),original_eight_records_exact=True,
             volume_menu_id='0x637',volume_descriptor=hex(volume_descriptor),volume_relative_target=hex(sound_relas[1][0]),
             focus_menu_id='0x639',focus_descriptor=hex(focus_descriptor),focus_relative_target=hex(sound_relas[2][0]),
             focus_volume_menu_id='0x63a',focus_volume_descriptor=hex(focus_volume_descriptor),focus_volume_relative_target=hex(sound_relas[3][0]),
+            recstart_menu_id='0x645',recstart_descriptor=hex(recstart_descriptor),recstart_relative_target=hex(sound_relas[4][0]),
+            recstart_volume_menu_id='0x646',recstart_volume_descriptor=hex(recstart_volume_descriptor),recstart_volume_relative_target=hex(sound_relas[5][0]),
+            recstop_menu_id='0x647',recstop_descriptor=hex(recstop_descriptor),recstop_relative_target=hex(sound_relas[6][0]),
+            recstop_volume_menu_id='0x648',recstop_volume_descriptor=hex(recstop_volume_descriptor),recstop_volume_relative_target=hex(sound_relas[7][0]),
             native_volume_GL_fields_changed=0,native_825_On_Off_unchanged=True,native_827_record_and_RELA_unchanged=True,
             independent_volume_steps=10,independent_volume_default=5),
         plt_bytes=len(old_plt),plt_sha256=hashlib.sha256(old_plt).hexdigest(),

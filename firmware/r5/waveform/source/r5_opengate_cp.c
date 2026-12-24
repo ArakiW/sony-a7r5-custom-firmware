@@ -73,7 +73,11 @@ uint32_t r5_s1_hires_adjust(uint32_t mode) {
 }
 
 /* Electronic Hi+ burst interval uncapper (hooked at 0x00ae9890 after stock 0x00483eac).
- * HARD SAFETY INVARIANT: Mechanical shutter (0) & EFCS (1) are NEVER permitted below 100 ms (10 fps). */
+ * Verified stock A7R V cap+0x1618 enum (0x0048d684 {0,1,1,1} & 0x00ae9780 mask 0b1110):
+ *   0 = Mechanical shutter & EFCS (NEVER permitted below 100 ms / 10 fps — hard safety invariant!)
+ *   1 = Electronic / Silent rolling shutter (A7R V)
+ *   2 = BOF electronic shutter (A1/A9), 3 = Global shutter (A9 III)
+ */
 uint32_t r5_burst_interval_adjust(const uint8_t *cap, uint32_t orig_ms) {
     struct r5_og_cp_ram *r = &g_og_cp_ram;
     if (cap == 0 || orig_ms == 0u ||
@@ -89,7 +93,7 @@ uint32_t r5_burst_interval_adjust(const uint8_t *cap, uint32_t orig_ms) {
     uint32_t shutter = *(const volatile uint32_t *)(cap + 0x1618u);
     uint32_t bit_mode = __atomic_load_n(&r->raw_bit_mode, __ATOMIC_ACQUIRE);
 
-    if (shutter == 2u) {
+    if (shutter >= 1u && shutter <= 3u) {
         if (*(const volatile uint32_t *)(cap + 0x918u) == 1u) {
             uint32_t is_ll = (*(const volatile uint8_t *)(cap + 0xb70u) == 0u &&
                               (*(const volatile uint8_t *)(cap + 0x3cu) & 2u) != 0u &&
@@ -105,7 +109,7 @@ uint32_t r5_burst_interval_adjust(const uint8_t *cap, uint32_t orig_ms) {
         return orig_ms;
     }
 
-    if ((shutter == 0u || shutter == 1u) && bit_mode == VIDB_RAWBIT_12BIT && orig_ms > 100u) {
+    if (shutter == 0u && bit_mode == VIDB_RAWBIT_12BIT && orig_ms > 100u) {
         return 100u;
     }
     return orig_ms;

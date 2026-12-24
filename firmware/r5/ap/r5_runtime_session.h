@@ -10,5 +10,10 @@ int r5_session_prepare(void);
 void r5_session_finish(void);
 void r5_stage421_power(const uint32_t *);
 uint32_t r5_session_token(uint32_t);
+void r5_session_wake(void);
+int r5_session_has_futex(void);
+void r5_futex_wait_word(uint32_t *word, uint32_t expected, uint32_t ms,
+                        int (*sleep_fn)(const void *, void *));
+void r5_futex_wake_word(uint32_t *word);
 void *r5_stage421_loop(void *);
 #endif

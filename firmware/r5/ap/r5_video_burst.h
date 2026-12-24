@@ -78,4 +78,8 @@ uint32_t r5_vidbst_dsq_mode(void);
 void r5_vidbst_boot(int cold);
 void r5_vidbst_service(void);
 
+/* Ver. 4.38 Zero-Cable FL2/FL3 Auto-Heal (heals stock BACKUP.BIN 0->10/11 on load) */
+void r5_fl23_heal_slots(uint32_t dst[18], const uint32_t src[18]);
+void r5_fl23_load_hook(void *desc, const uint32_t *src);
+
 #endif

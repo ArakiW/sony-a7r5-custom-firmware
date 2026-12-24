@@ -28,6 +28,7 @@ void r5_uhdr_media(uint32_t slot, uint32_t status, uint32_t drive);
 void r5_uhdr_inbound(const uint8_t *p, uint32_t source);
 void r5_uhdr_boot(void);
 void r5_uhdr_service(void);
+void r5_uhdr_wake(void);
 
 /* Playback badge hook (UI thread, lock-free O(N<=512) memory scan, zero IO). */
 uint32_t r5_uhdr_playback_badge_id(const uint8_t *model);

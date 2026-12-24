@@ -154,7 +154,7 @@ int r5_jpg_read_stack_meta(const r5_uhdr_io *io,
   return R5_UHDR_ERR_NOMEM;
  }
 
- breader br = { io, h, rbuf, 0, 0, 0, 0, 0 };
+ breader br = { io, h, rbuf, 0, 0, 0, 0, 0, 0 };
  int rc = R5_UHDR_ERR_FORMAT;
  uint8_t soi[2];
  if (br_read_exact(&br, soi, 2) || soi[0] != 0xffu || soi[1] != 0xd8u) goto done;
@@ -579,7 +579,7 @@ static int fstack_decode_edge_thumb(const r5_uhdr_io *io, const char *path,
    uint8_t *exif = 0;
    uint32_t exif_len = 0, sw = 0, sh = 0, thumb_off = 0, thumb_len = 0;
    if (rbuf) {
-    breader br = { io, fh, rbuf, 0, 0, 0, 0, 0 };
+    breader br = { io, fh, rbuf, 0, 0, 0, 0, 0, 0 };
     uint8_t soi[2];
     if (!br_read_exact(&br, soi, 2) && soi[0] == 0xffu && soi[1] == 0xd8u) {
      for (uint32_t guard = 0; guard < 128u; guard++) {
@@ -859,14 +859,16 @@ static void pyr_up2_add_f(const float *lo, float *hi, uint32_t hw, uint32_t hh, 
  }
 }
 
-int r5_fstack_process(const r5_uhdr_io *io,
-                      const char *const *paths,
-                      uint32_t count,
-                      int full_res,
-                      const char *out_path,
-                      r5_fstack_stats *stats_out) {
+int r5_fstack_process_ex(const r5_uhdr_io *io,
+                         const char *const *paths,
+                         uint32_t count,
+                         int full_res,
+                         uint32_t focus_strength,
+                         const char *out_path,
+                         r5_fstack_stats *stats_out) {
  if (!io || !paths || !out_path || count < 2u || count > R5_FSTACK_MAX_FRAMES)
   return R5_UHDR_ERR_FORMAT;
+ if (focus_strength > 2u) focus_strength = 1u;
  if (stats_out) u_zero(stats_out, sizeof(*stats_out));
 
  /* Stage 1: Fast Thumbnail Sobel-NCC Breathing Alignment (warm-started from middle ref) */
@@ -1213,7 +1215,10 @@ int r5_fstack_process(const r5_uhdr_io *io,
     }
    }
 
-   /* Compute Modified Laplacian (SML) sharpness map -> box_blur(r=2) -> W0 = (SML + 0.5)^4 */
+   /* Compute Modified Laplacian (SML) sharpness map with adjustable depth/transition range:
+    *   strength 0 (柔和景深): r=3, W0 = (SML + 1.0)^2 (wide anti-halo blend for portraits/foliage)
+    *   strength 1 (标准景深): r=2, W0 = (SML + 0.5)^4 (balanced default)
+    *   strength 2 (锐利微距): r=1, W0 = (SML + 0.25)^6 (tight winner-take-all micro-contrast) */
    for (uint32_t y = 0; y < ch4; y++) {
     uint32_t ym = (y > 0u) ? y - 1u : 0u;
     uint32_t yp = (y + 1u < ch4) ? y + 1u : ch4 - 1u;
@@ -1230,11 +1235,25 @@ int r5_fstack_process(const r5_uhdr_io *io,
     }
     wd[out_w - 1u] = wd[out_w - 2u];
    }
-   box_blur(w0, tmp, out_w, ch4, 2);
-   for (size_t i = 0; i < cn0; i++) {
-    float s = w0[i] + 0.5f;
-    float s2 = s * s;
-    w0[i] = s2 * s2;
+   int blur_r = (focus_strength == 0u) ? 3 : ((focus_strength == 2u) ? 1 : 2);
+   box_blur(w0, tmp, out_w, ch4, blur_r);
+   if (focus_strength == 0u) {
+    for (size_t i = 0; i < cn0; i++) {
+     float s = w0[i] + 1.0f;
+     w0[i] = s * s;
+    }
+   } else if (focus_strength == 2u) {
+    for (size_t i = 0; i < cn0; i++) {
+     float s = w0[i] + 0.25f;
+     float s2 = s * s;
+     w0[i] = s2 * s2 * s2;
+    }
+   } else {
+    for (size_t i = 0; i < cn0; i++) {
+     float s = w0[i] + 0.5f;
+     float s2 = s * s;
+     w0[i] = s2 * s2;
+    }
    }
 
    /* 3-level Gaussian weight pyramid (W0 -> W1 -> W2) */
@@ -1386,6 +1405,15 @@ cleanup:
  if (exif_seg) io->free(io->ctx, exif_seg);
  io->free(io->ctx, decs);
  return rc;
+}
+
+int r5_fstack_process(const r5_uhdr_io *io,
+                      const char *const *paths,
+                      uint32_t count,
+                      int full_res,
+                      const char *out_path,
+                      r5_fstack_stats *stats_out) {
+ return r5_fstack_process_ex(io, paths, count, full_res, 1u, out_path, stats_out);
 }
 
 /* ============================================================================

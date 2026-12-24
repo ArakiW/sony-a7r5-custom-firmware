@@ -48,9 +48,13 @@ int r5ss_snapshot_inbound(const uint8_t*p,uint32_t source){
  STORE(&phase,2);return 1;
 }
 static int stamp(clock_fn clock,uint64_t*out){struct time437 t;if(clock(1,&t)||t.sec<0||t.ns<0||t.ns>=1000000000||(uint64_t)t.sec>(UINT64_MAX-999999999u)/1000000000u)return -1;*out=(uint64_t)t.sec*1000000000u+(uint64_t)t.ns;return 0;}
+static clock_fn cached_clk;
+static sleep_fn cached_slp;
+static clock_fn bridge_clock(void){clock_fn f=LOAD(&cached_clk);if(!f){f=(clock_fn)r5_stage411_dlsym(0,"clock_gettime");if(f)STORE(&cached_clk,f);}return f;}
+static sleep_fn bridge_sleep(void){sleep_fn f=LOAD(&cached_slp);if(!f){f=(sleep_fn)r5_stage411_dlsym(0,"nanosleep");if(f)STORE(&cached_slp,f);}return f;}
 static int query(unsigned op,uint8_t*out,uint64_t physical,uint32_t bytes){
- clock_fn clock=(clock_fn)r5_stage411_dlsym(0,"clock_gettime");
- sleep_fn sleep=(sleep_fn)r5_stage411_dlsym(0,"nanosleep");
+ clock_fn clock=bridge_clock();
+ sleep_fn sleep=bridge_sleep();
  uint64_t start,last,now;uint8_t p[32]={0};const struct time437 delay={0,1000000};
  STORE(&diag[2],op);STORE(&diag[3],0);STORE(&diag[15],0);count(4);
  if(!bridge_current()){reason(R5SS_Q_EPOCH);return -1;}
@@ -62,7 +66,7 @@ static int query(unsigned op,uint8_t*out,uint64_t physical,uint32_t bytes){
  STORE(&serial,serial+1);p[0]=R5SS_SNAPSHOT_CLASS;p[1]=1;p[2]=(uint8_t)op;p[3]=32;
  bridge_put(p+4,R5SS_SNAPSHOT_MAGIC);bridge_put(p+8,serial);bridge_put(p+12,LOAD(&tag));
  if(op==R5SS_SNAPSHOT_RETIRE_QUERY)bridge_put(p+16,baseline);
- if(op==R5SS_SNAPSHOT_GAIN_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND){
+ if(op==R5SS_SNAPSHOT_GAIN_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND_GAIN_ONLY){
   bridge_put(p+16,(uint32_t)physical);bridge_put(p+20,(uint32_t)(physical>>32));bridge_put(p+24,bytes);
  }
  bridge_put(p+28,crc(p,32));
@@ -121,7 +125,7 @@ int r5ss_native_start_arm17(void){
  if((bridge_get(p+32)&0x003f0fffu)&&!bridge_get(p+176)&&!bridge_get(p+180)&&
     (bridge_get(p+R5SS_SNAP_O_PENDING18_BEFORE)&bridge_get(p+R5SS_SNAP_O_PENDING18_AFTER)&1u)){
   if(r5ss_native_focus_stop18()==0){
-   sleep_fn sleep=(sleep_fn)r5_stage411_dlsym(0,"nanosleep");
+   sleep_fn sleep=bridge_sleep();
    const struct time437 delay={0,1000000};
    for(unsigned i=0;i<15;i++){
     if(sleep)(void)sleep(&delay,0);
@@ -206,10 +210,29 @@ int r5ss_native_focus_check18(uint64_t physical,uint32_t bytes,uint32_t *registe
     actual!=physical||bridge_get(p+168)!=bytes)return -1;
  *registered=1;return 0;
 }
-int r5ss_native_focus_bind18(uint64_t physical,uint32_t bytes){
+int r5ss_native_focus_bind18_mode(uint64_t physical,uint32_t bytes,uint32_t gain_only){
  uint8_t p[R5SS_SNAPSHOT_REPLY_BYTES];
- if(!physical||!bytes||query(R5SS_SNAPSHOT_FOCUS_BIND,p,physical,bytes))return -1;
+ unsigned op=gain_only?R5SS_SNAPSHOT_FOCUS_BIND_GAIN_ONLY:R5SS_SNAPSHOT_FOCUS_BIND;
+ if(!physical||!bytes||query(op,p,physical,bytes))return -1;
  uint64_t actual=(uint64_t)bridge_get(p+160)|((uint64_t)bridge_get(p+164)<<32);
  if(bridge_get(p+188)!=1||bridge_get(p+60)!=2||actual!=physical||bridge_get(p+168)!=bytes)return -1;
  return bridge_get(p+184)==1?0:1;
+}
+int r5ss_native_focus_bind18(uint64_t physical,uint32_t bytes){
+ return r5ss_native_focus_bind18_mode(physical,bytes,0u);
+}
+int r5ss_native_idle_check17(void){
+ uint8_t p[R5SS_SNAPSHOT_REPLY_BYTES];
+ if(!bridge_current()||query(R5SS_SNAPSHOT_REQUEST,p,0,0))return -1;
+ if(bridge_get(p+40)!=1||(bridge_get(p+32)&0x003f0fffu)||
+    bridge_get(p+176)||bridge_get(p+180))return 1;
+ return 0;
+}
+int r5ss_native_stop17_best_effort(void){
+ const uint8_t request[16]={0x0d,0x20,0x29,0x03,0x10,0,1,0x80,
+                            2,0,17u,0,0,0,0,0};
+ uint32_t reply[3]={0};
+ r5ss_native_sysnd_command(0x92840747u,request,sizeof request,reply,sizeof reply);
+ uint32_t status=r5ss_native_sysnd_result(reply[2]);
+ return (status==0u||status==0xe002u||status==0xe005u)?0:-1;
 }

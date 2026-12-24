@@ -75,7 +75,7 @@ struct wfm2_cp_state {
     uint16_t spot_wb[3];                 /* Active CP wb_blk Q12 gains (r,g,b; 0x1000=1.0) */
     uint8_t  spot_ire;                   /* Center 2x2 calibrated IRE (0..100) */
     uint8_t  spot_flags;                 /* bit0=smap_valid, bit1=4cmap_valid, bit2=wb_valid */
-    uint8_t  og_active;                  /* 4.18: 0=Stock 16:9, 1=Open Gate 3:2, 2=2.35:1 Native */
+    uint8_t  pwr_gate;                   /* 4.35: 0=unknown(all on), else 0x80 | bit0=wfm_en | bit1=spot_en */
     uint8_t  notify_alive;               /* 4.22: set to 120 in pack_notify; prevents transient VFX_HIST_CONT==0 blanking */
     uint8_t  last_opd_x;                 /* 4.22 diag: last OPD smap x_size */
     uint8_t  last_opd_y;                 /* 4.22 diag: last OPD smap y_size */
@@ -315,7 +315,7 @@ static int lwb_send_spot_reply(void) {
     body[17] = s->last_opd_x;
     body[18] = s->last_opd_y;
     body[19] = (uint8_t)((*(const volatile uint32_t *)(uintptr_t)CP_GFW_EXEC_MODE_VA & 0x0fu)
-        | ((__atomic_load_n(&s->og_active, __ATOMIC_RELAXED) & 0x03u) << 4));
+        | ((__atomic_load_n(&s->pwr_gate, __ATOMIC_RELAXED) & 0x03u) << 4));
     return lwb_send_pkt(LWB_OP_SPOT_REPLY, flg, pub, body, 20u);
 }
 
@@ -692,7 +692,6 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
     uint32_t n = ((fn_msg_size_t)(uintptr_t)0x00baad0du)(p);
     if (p[0] == VIDB_IPC_TAG && n == VIDB_SET_CFG_LEN && lwb_get32(p + 4u) == VIDB_MAGIC) {
         if (p[1] == VIDB_IPC_VER && p[2] == VIDB_OP_SET_CFG && lwb_get32(p + 12u) == lwb_fnv(p, n, 1u)) {
-            __atomic_store_n(&g_wfm2_cp_state.og_active, 0u, __ATOMIC_RELEASE);
             r5_vidb_cp_set(p[3], p[16], p[17], p[18]);
         }
         return 1u;
@@ -771,17 +770,35 @@ uint32_t wfm2_cp_on_orient_msg(const uint8_t *p, uint32_t source) {
         && chk == (uint8_t)(orient ^ WFM2_IPC_ORIENT_XOR)
         && token == (WFM2_IPC_ORIENT_MAGIC ^ (uint32_t)orient)) {
         __atomic_store_n(&g_wfm2_cp_state.screen_orient, orient, __ATOMIC_RELEASE);
+    } else if (ver == WFM2_IPC_GATE_VER && orient <= 3u
+        && chk == (uint8_t)(orient ^ WFM2_IPC_ORIENT_XOR)
+        && token == (WFM2_IPC_ORIENT_MAGIC ^ (uint32_t)orient)) {
+        __atomic_store_n(&g_wfm2_cp_state.pwr_gate, (uint8_t)(0x80u | orient), __ATOMIC_RELEASE);
     }
     return 1u;
 }
 
+uint32_t wfm2_cp_clamp_vdf_div(uint32_t div) {
+    uint8_t pg = __atomic_load_n(&g_wfm2_cp_state.pwr_gate, __ATOMIC_ACQUIRE);
+    if ((pg & 0x80u) != 0u && (pg & 1u) == 0u) {
+        return div;
+    }
+    return (div > 2u) ? 2u : div;
+}
+
 void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
     /* Ver. 4.23: 0x002ee810 runs inside SyncOpdController strictly on completed hardware OPD DMA.
-     * Do NOT reject OPD_RUN_STATE_VA != 2u (Movie / VATR / ImagerDriveMode transitions use state 1/3). */
+     * Ver. 4.35: Zero-overhead early exit when both Waveform (0x443) and Spot Meter (0x63d) are OFF. */
     if (ctrl == 0) {
         return;
     }
     struct wfm2_cp_state *s = &g_wfm2_cp_state;
+    uint8_t pg = __atomic_load_n(&s->pwr_gate, __ATOMIC_ACQUIRE);
+    uint32_t want_wfm = (pg == 0u || (pg & 1u) != 0u) ? 1u : 0u;
+    uint32_t want_spot = (pg == 0u || (pg & 2u) != 0u) ? 1u : 0u;
+    if (!want_wfm && !want_spot) {
+        return;
+    }
     const uint8_t *item = *(const uint8_t * const volatile *)(ctrl + OPD_CTRL_CUR_COMPLETED_OFF);
     if (item == 0) {
         return;
@@ -808,8 +825,8 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
         scale = OPD_SCALE_NOMINAL;
     }
 
-    /* Phase 2 Spot Meter + Gray-Card WB telemetry (runs on ALL LiveView screens, even histogram OFF!) */
-    {
+    /* Phase 2 Spot Meter + Gray-Card WB telemetry (gated on Spot Meter ON in Ver. 4.35) */
+    if (want_spot) {
         uint32_t cx = x_size >> 1;
         uint32_t cy = y_size >> 1;
         uint32_t ssum = (uint32_t)smap[(cy - 1u) * x_size + (cx - 1u)]
@@ -845,9 +862,10 @@ void wfm2_cp_on_opd_publish(const uint8_t *ctrl) {
     if (alive != 0u) {
         __atomic_store_n(&s->notify_alive, (uint8_t)(alive - 1u), __ATOMIC_RELAXED);
     }
-    if (*(const volatile uint32_t *)(uintptr_t)VFX_HIST_CONT_VA == 0u
-        && *(const volatile uint32_t *)(uintptr_t)VFX_HIST_DONE_CB_VA == 0u
-        && alive == 0u) {
+    if (!want_wfm
+        || (*(const volatile uint32_t *)(uintptr_t)VFX_HIST_CONT_VA == 0u
+            && *(const volatile uint32_t *)(uintptr_t)VFX_HIST_DONE_CB_VA == 0u
+            && alive == 0u)) {
         if (__atomic_load_n(&s->slot_seq[0], __ATOMIC_RELAXED) != 0u
             || __atomic_load_n(&s->slot_seq[1], __ATOMIC_RELAXED) != 0u) {
             __atomic_store_n(&s->slot_seq[0], 0u, __ATOMIC_RELEASE);
@@ -1095,6 +1113,10 @@ uint32_t wfm2_cp_override_vsync_arm(uint32_t native_arm) {
     if (native_arm != 0u) {
         return native_arm;
     }
+    uint8_t pg = __atomic_load_n(&g_wfm2_cp_state.pwr_gate, __ATOMIC_ACQUIRE);
+    if ((pg & 0x80u) != 0u && (pg & 1u) == 0u) {
+        return 0u;
+    }
     if (*(const volatile uint32_t *)(uintptr_t)VFX_HIST_CONT_VA == 1u
         && *(const volatile uint32_t *)(uintptr_t)VFX_HIST_INTERLACE_VA == 0u) {
         return 1u;
@@ -1110,6 +1132,11 @@ void wfm2_cp_pack_notify(const uint16_t *y_src, uint8_t *pkt_base) {
 
     uint8_t *tail = pkt_base + 0x10au;
     struct wfm2_cp_state *s = &g_wfm2_cp_state;
+    uint8_t pg = __atomic_load_n(&s->pwr_gate, __ATOMIC_ACQUIRE);
+    if ((pg & 0x80u) != 0u && (pg & 1u) == 0u) {
+        zero_u16(tail, WFM2_NOTIFY_AUX_CAP / 2u);
+        return;
+    }
     __atomic_store_n(&s->notify_alive, 120u, __ATOMIC_RELAXED);
 
     /* Ver. 4.23: Rely on pub_seq freshness (stale_ticks > WFM2_STALE_MAX) rather than

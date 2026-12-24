@@ -33,7 +33,7 @@ static int descriptor(const volatile u32 *d,u32 lo,u32 hi,u32 bytes,u32 word3){
  return d&&d[0]==lo&&d[1]==hi&&d[2]==bytes&&d[3]==word3&&d[8]==lo;
 }
 static int bind_slot(struct r5ss_gain_binding *s,const u8 *p,const u32 *d,
-                     u32 allowed,u32 word3){
+                     u32 allowed,u32 word3,u32 valid_mode){
  u32 tag=rd(p+12),serial=rd(p+8),lo=rd(p+16),hi=rd(p+20),bytes=rd(p+24);
  if(!s||!allowed||!tag||!serial||!lo||(lo&63u)||!bytes||bytes>49568u||(bytes&31u)||
     !descriptor(d,lo,hi,bytes,word3))return 0;
@@ -42,14 +42,17 @@ static int bind_slot(struct r5ss_gain_binding *s,const u8 *p,const u32 *d,
     (s->tag==tag&&serial<=s->serial))return 0;
  __atomic_store_n(&s->version,before+1,__ATOMIC_RELEASE);
  __atomic_thread_fence(__ATOMIC_RELEASE);
- s->tag=tag;s->serial=serial;s->lo=lo;s->hi=hi;s->bytes=bytes;s->valid=1;
+ s->tag=tag;s->serial=serial;s->lo=lo;s->hi=hi;s->bytes=bytes;s->valid=valid_mode;
  __atomic_store_n(&s->version,before+2,__ATOMIC_RELEASE);return 1;
 }
 int r5ss_cp_gain_bind(const u8 *p,const u32 *d,u32 allowed){
- return bind_slot(STATE17(),p,d,allowed,0x00010611u);
+ return bind_slot(STATE17(),p,d,allowed,0x00010611u,1u);
 }
 int r5ss_cp_focus_bind(const u8 *p,const u32 *d,u32 allowed){
- return bind_slot(STATE18(),p,d,allowed,0x00010312u);
+ return bind_slot(STATE18(),p,d,allowed,0x00010312u,1u);
+}
+int r5ss_cp_focus_bind_gain_only(const u8 *p,const u32 *d,u32 allowed){
+ return bind_slot(STATE18(),p,d,allowed,0x00010312u,2u);
 }
 int r5ss_cp_focus_unbind(const u8 *p){
  struct r5ss_gain_binding *s=STATE18();
@@ -89,7 +92,7 @@ u32 r5ss_cp_focus_pin_hook(void *self,u8 *req){
   __atomic_fetch_add(&s->reserved,1u,__ATOMIC_ACQ_REL);
   if(req[0]==1u&&(PATH()&2u)){
    u32 before=__atomic_load_n(&s->version,__ATOMIC_ACQUIRE);
-   if(before&&!(before&1u)&&s->valid&&s->tag&&s->serial&&s->lo&&s->bytes){
+   if(before&&!(before&1u)&&s->valid==1u&&s->tag&&s->serial&&s->lo&&s->bytes){
     u32 lo=s->lo,hi=s->hi,bytes=s->bytes;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     if(before==__atomic_load_n(&s->version,__ATOMIC_RELAXED)){
@@ -101,7 +104,8 @@ u32 r5ss_cp_focus_pin_hook(void *self,u8 *req){
     }
    }
   }else if(req[0]==2u){
-   if(READ(0x10a66e0u,1)&&READ(0x10a66e2u,1)==18u)req[2]=18u;
+   u32 before=__atomic_load_n(&s->version,__ATOMIC_ACQUIRE);
+   if(before&&!(before&1u)&&s->valid==1u&&READ(0x10a66e0u,1)&&READ(0x10a66e2u,1)==18u)req[2]=18u;
   }
   u32 out=PIN_ORIG(self,req);
   __atomic_fetch_sub(&s->reserved,1u,__ATOMIC_RELEASE);

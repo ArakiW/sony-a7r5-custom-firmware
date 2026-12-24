@@ -232,6 +232,7 @@ int r5_dcal_menu_commit(unsigned alias) {
     STORE(&g_cfg_dirty, 1u);
     STORE(&g_sync_dirty, 1u);
     __atomic_fetch_add(&g_revision, 1u, __ATOMIC_RELEASE);
+    r5_session_wake();
     return 0;
 }
 

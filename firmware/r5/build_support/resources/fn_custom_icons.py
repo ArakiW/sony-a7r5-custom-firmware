@@ -28,6 +28,8 @@ FN_CUSTOM_ICON_SPECS = (
     (0x02001E7D, 'rawbit',    'RAW 色深模式 (14/12b)'),
     (0x02001E7E, 'burst',     '电子连拍加速 (Hi++)'),
     (0x02001E7F, 'desqueeze', '反挤压显示 (ANAM)'),
+    (0x02001E84, 'rec_start', '自定义开始录像音 (REC▶)'),
+    (0x02001E85, 'rec_stop',  '自定义停止录像音 (REC■)'),
 )
 
 FN_CUSTOM_ICON_IDS = tuple(spec[0] for spec in FN_CUSTOM_ICON_SPECS)
@@ -385,6 +387,27 @@ def draw_icon(key):
         c.line(56, 49, 47, 49, r=0.9, v=1); c.line(56, 49, 53, 52, r=0.8, v=1)
         tw = c.text_width('ANAM', scale=2, gap=3, narrow=True)
         c.text('ANAM', (W - tw) // 2, 23, scale=2, gap=3, v=2, narrow=True)
+
+    elif key == 'rec_start':
+        # Movie REC Start sound: bold REC dot on top-left + play triangle + acoustic wave arcs
+        c.box(7, 11, 38, 38, t=2, v=1, round_corners=True)
+        c.disk(17, 21, 4.2, v=2)
+        # Filled right-pointing play/start triangle in bottom-right of frame
+        for dy in range(-7, 8):
+            span = max(0, 11 - int(abs(dy) * 1.45))
+            for dx in range(span):
+                c.plot(25 + dx, 34 + dy, 2)
+        # 2 crisp sound wave arcs on right
+        c.circle(45, 30, 10.5, thickness=2.1, v=2, start_deg=-48.0, end_deg=48.0)
+        c.circle(45, 30, 16.5, thickness=2.1, v=1, start_deg=-52.0, end_deg=52.0)
+
+    elif key == 'rec_stop':
+        # Movie REC Stop sound: bold rounded frame + crisp solid stop square + acoustic wave arcs
+        c.box(7, 11, 38, 38, t=2, v=1, round_corners=True)
+        c.rect(18, 22, 16, 16, v=2)
+        # 2 crisp sound wave arcs on right
+        c.circle(45, 30, 10.5, thickness=2.1, v=2, start_deg=-48.0, end_deg=48.0)
+        c.circle(45, 30, 16.5, thickness=2.1, v=1, start_deg=-52.0, end_deg=52.0)
 
     else:
         raise ValueError(f'Unknown custom Fn icon key: {key}')

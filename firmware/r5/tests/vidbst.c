@@ -34,6 +34,19 @@ int main(void) {
         assert(r5_vidbst_decode_file(raw, 32, &out) != 0);
     }
 
+    /* 2. Ver. 4.38 FL2/FL3 zero-cable boot auto-heal */
+    {
+        uint32_t stock_src[18] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0, 0, 0, 0, 0};
+        uint32_t healed[18];
+        r5_fl23_heal_slots(healed, stock_src);
+        for (unsigned i = 0; i < 16u; i++) assert(healed[i] == stock_src[i]);
+        assert(healed[16] == 10u && healed[17] == 11u);
+
+        uint32_t custom_src[18] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0, 0, 0, 5, 11};
+        r5_fl23_heal_slots(healed, custom_src);
+        assert(healed[16] == 5u && healed[17] == 11u);
+    }
+
     puts("VIDBST_HOST_TEST PASS");
     return 0;
 }

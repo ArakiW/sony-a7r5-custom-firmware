@@ -103,6 +103,12 @@ static void glyph_5x7(char c, uint8_t out[7]) {
     static const uint8_t cE[7] = {0x1f,0x10,0x10,0x1e,0x10,0x10,0x1f}; /* E */
     static const uint8_t cF[7] = {0x1f,0x10,0x10,0x1e,0x10,0x10,0x10}; /* F */
     static const uint8_t cN[7] = {0x11,0x19,0x15,0x13,0x11,0x11,0x11}; /* N */
+    static const uint8_t gV[7] = {0x11,0x11,0x11,0x11,0x11,0x0a,0x04}; /* V */
+    static const uint8_t gR[7] = {0x1e,0x11,0x11,0x1e,0x14,0x12,0x11}; /* R */
+    static const uint8_t gT[7] = {0x1f,0x04,0x04,0x04,0x04,0x04,0x04}; /* T */
+    static const uint8_t gD[7] = {0x1c,0x12,0x11,0x11,0x11,0x12,0x1c}; /* D */
+    static const uint8_t gS[7] = {0x0f,0x10,0x10,0x0e,0x01,0x01,0x1e}; /* S */
+    static const uint8_t gC[7] = {0x0e,0x11,0x10,0x10,0x10,0x11,0x0e}; /* C */
     static const uint8_t cL[7] = {0x02,0x04,0x08,0x08,0x08,0x04,0x02}; /* ( */
     static const uint8_t cR[7] = {0x08,0x04,0x02,0x02,0x02,0x04,0x08}; /* ) */
     static const uint8_t cD[7] = {0x00,0x00,0x00,0x0e,0x00,0x00,0x00}; /* - */
@@ -115,7 +121,9 @@ static void glyph_5x7(char c, uint8_t out[7]) {
         case '9': src = d9; break; case '%': src = cP; break; case 'K': src = cK; break;
         case 'A': src = cA; break; case 'B': src = cB; break; case 'G': src = cG; break;
         case 'M': src = cM; break; case 'O': src = cO; break; case 'E': src = cE; break;
-        case 'F': src = cF; break; case 'N': src = cN; break;
+        case 'F': src = cF; break; case 'N': src = cN; break; case 'V': src = gV; break;
+        case 'R': src = gR; break; case 'T': src = gT; break; case 'D': src = gD; break;
+        case 'S': src = gS; break; case 'C': src = gC; break;
         case '(': src = cL; break; case ')': src = cR; break; case '-': src = cD; break;
         case '/': src = cS; break; default: break;
     }
@@ -164,6 +172,20 @@ void r5_ui_draw_get_diag(uint32_t out[3]) {
     out[0] = __atomic_load_n(&g_ui_diag_draw_cnt, __ATOMIC_ACQUIRE);
     out[1] = __atomic_load_n(&g_ui_diag_last_vp, __ATOMIC_ACQUIRE);
     out[2] = __atomic_load_n(&g_ui_diag_last_rects, __ATOMIC_ACQUIRE);
+}
+
+int r5_ui_slot_is_dirty(unsigned slot_idx) {
+    if (slot_idx >= 12u) return 0;
+    const struct pro_gpu_slot *gs = &g_pro_slots[slot_idx];
+    return (gs->img_created != 0u) || (gs->vec_active != 0u);
+}
+
+int r5_ui_page_has_dirty_slots(unsigned page) {
+    unsigned base = (page ? 6u : 0u);
+    for (unsigned i = 0u; i < 6u; i++) {
+        if (r5_ui_slot_is_dirty(base + i)) return 1;
+    }
+    return 0;
 }
 
 static void *guide_child(void *owner, unsigned idx) {
@@ -342,7 +364,7 @@ void r5_ui_draw_pro_overlays(void *owner, unsigned slot_idx, const r5_ui_rect *v
     r5_ui_native_color_construct(c_amber,  255, 195,  55, 240);
 
     /* Layer A: Phase 1 Rangefinder Bright-Line or Semi-Transparent Dark Outer Mask */
-    if (rf.scale_milli >= 1200u) {
+    if (rf.scale_milli >= 1100u) {
         int32_t cw = (int32_t)(((uint32_t)vp->width  * 1000u + rf.scale_milli / 2u) / rf.scale_milli);
         int32_t ch = (int32_t)(((uint32_t)vp->height * 1000u + rf.scale_milli / 2u) / rf.scale_milli);
         int32_t cx = vp->x + (vp->width  - cw) / 2;
@@ -409,16 +431,27 @@ void r5_ui_draw_pro_overlays(void *owner, unsigned slot_idx, const r5_ui_rect *v
         draw_text_5x7(&rc, tx, ty, sc, spot.hud, c_hud);
     }
 
-    /* Layer C: Phase 3 "ME 1/2" Live Armed Indicator */
+    /* Layer C: Phase 3 "ME 1/2 <MODE>" Live Armed Indicator */
     if (mexp.has_shot1) {
+        const char *tag = "ME 1/2";
+        switch (mexp.mode) {
+            case 1u: tag = "ME 1/2 AVG"; break;
+            case 2u: tag = "ME 1/2 BRT"; break;
+            case 3u: tag = "ME 1/2 DRK"; break;
+            case 4u: tag = "ME 1/2 SCR"; break;
+            case 5u: tag = "ME 1/2 ADD"; break;
+            default: break;
+        }
+        int32_t tlen = 0;
+        while (tag[tlen] && tlen < 12) tlen++;
         int32_t sc = 2;
-        int32_t pw = 6 * 6 * sc + 10;
+        int32_t pw = tlen * 6 * sc + 10;
         int32_t ph = 7 * sc + 10;
         int32_t tx = vp->x + vp->width - pw - 10;
         int32_t ty = vp->y + 42;
         emit_rect(&rc, tx - 5, ty - 5, pw, ph, c_pill);
         emit_rect(&rc, tx - 5, ty - 5, pw, 1, c_amber);
-        draw_text_5x7(&rc, tx, ty, sc, "ME 1/2", c_amber);
+        draw_text_5x7(&rc, tx, ty, sc, tag, c_amber);
     }
 
     /* Hide remaining unused rects in the 256-rect Sprite */

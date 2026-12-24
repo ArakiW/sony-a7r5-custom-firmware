@@ -11,6 +11,7 @@ struct r5ss_gain_binding {
 };
 int r5ss_cp_gain_bind(const unsigned char *,const r5ss_gain_u32 *,r5ss_gain_u32);
 int r5ss_cp_focus_bind(const unsigned char *,const r5ss_gain_u32 *,r5ss_gain_u32);
+int r5ss_cp_focus_bind_gain_only(const unsigned char *,const r5ss_gain_u32 *,r5ss_gain_u32);
 int r5ss_cp_focus_unbind(const unsigned char *);
 r5ss_gain_u32 r5ss_cp_focus_inflight(void);
 r5ss_gain_u32 r5ss_cp_gain_scalar(r5ss_gain_u32,r5ss_gain_u32,

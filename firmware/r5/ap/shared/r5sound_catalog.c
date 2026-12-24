@@ -116,3 +116,11 @@ int r5focus_selection_load(const r5sound_storage*s,const r5sound_catalog*c,unsig
 int r5focus_selection_save(const r5sound_storage*s,const r5sound_catalog*c,unsigned index){return sel_save(s,c,"R5FOCUS.SEL","R5FOCSEL",index);}
 int r5focus_volume_load(const r5sound_storage*s,unsigned*out){return vol_load(s,"R5FOCUS.VOL","R5FOCVOL",out);}
 int r5focus_volume_save(const r5sound_storage*s,unsigned step){return vol_save(s,"R5FOCUS.VOL","R5FOCVOL",step);}
+int r5recstart_selection_load(const r5sound_storage*s,const r5sound_catalog*c,unsigned*out){return sel_load(s,c,"R5RECST.SEL","R5RSTSEL",out);}
+int r5recstart_selection_save(const r5sound_storage*s,const r5sound_catalog*c,unsigned index){return sel_save(s,c,"R5RECST.SEL","R5RSTSEL",index);}
+int r5recstart_volume_load(const r5sound_storage*s,unsigned*out){return vol_load(s,"R5RECST.VOL","R5RSTVOL",out);}
+int r5recstart_volume_save(const r5sound_storage*s,unsigned step){return vol_save(s,"R5RECST.VOL","R5RSTVOL",step);}
+int r5recstop_selection_load(const r5sound_storage*s,const r5sound_catalog*c,unsigned*out){return sel_load(s,c,"R5RECSP.SEL","R5RSPSEL",out);}
+int r5recstop_selection_save(const r5sound_storage*s,const r5sound_catalog*c,unsigned index){return sel_save(s,c,"R5RECSP.SEL","R5RSPSEL",index);}
+int r5recstop_volume_load(const r5sound_storage*s,unsigned*out){return vol_load(s,"R5RECSP.VOL","R5RSPVOL",out);}
+int r5recstop_volume_save(const r5sound_storage*s,unsigned step){return vol_save(s,"R5RECSP.VOL","R5RSPVOL",step);}

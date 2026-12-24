@@ -16,7 +16,10 @@ int r5ss_native_first_owner18(uint32_t *token);
 int r5ss_native_focus_unbind18(uint32_t *pending18,uint32_t *idle);
 int r5ss_native_focus_check18(uint64_t physical,uint32_t bytes,uint32_t *registered,uint32_t *pending18);
 int r5ss_native_focus_bind18(uint64_t physical,uint32_t bytes);
+int r5ss_native_focus_bind18_mode(uint64_t physical,uint32_t bytes,uint32_t gain_only);
 int r5ss_native_focus_stop18(void);
+int r5ss_native_idle_check17(void);
+int r5ss_native_stop17_best_effort(void);
 /* Mark each power event. No IO or resource ownership changes here. */
 void r5ss_bridge_power(void);
 int r5ss_bridge_bind_epoch(uint32_t);

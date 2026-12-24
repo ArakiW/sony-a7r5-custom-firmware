@@ -118,7 +118,7 @@ def main():
     package.TAG = '472'
     package.NAME = 'BODYDATA.DAT'
     package.REFERENCE_DAT = args.reference_dat.expanduser().resolve() if args.reference_dat else None
-    package.components = lambda: dict(upstream_commit='hearts-ace-4.80+arakiw-pro-suite-v411', components=report['components'])
+    package.components = lambda: dict(upstream_commit='hearts-ace-4.80+arakiw-pro-suite-v439', components=report['components'])
     original_digest = package.digest_file
     package.digest_file = lambda path: archive_sha if path is overlay else original_digest(path)
     package.build_package()

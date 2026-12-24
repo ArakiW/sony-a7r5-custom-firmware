@@ -6,24 +6,24 @@
 #include "r5_uhdr_engine.h"
 
 /* ============================================================================
- * 4.48 Pro Tools Suite (3 Native Menus + LiveView Overlays + Background Jobs):
- *  - MID 0x63c: 旁轴亮线模式 (Rangefinder Bright-Line + Optional Lossless DCT Crop)
+ * 4.48 / Ver. 4.38 Pro Tools Suite (3 Native Menus + LiveView Overlays + Background Jobs):
+ *  - MID 0x63c: 旁轴亮线模式 (Rangefinder Bright-Line + 7-Stop Focal Crop 1.15x..2.5x)
  *      Menu: 拍摄 -> 图像质量/录制 (slot 24, directly below APS-C/Super 35mm) + Fn!
- *      Rows: 0x16f0..0x16fc (13 rows), Res: 0x02ff47a0..0x02ff47af
+ *      Rows: 0x1820..0x1834 (21 rows), Res: 0x02ff4a00..0x02ff4a1f
  *  - MID 0x63d: 像素测光/色温表 (Panasonic Spot IRE% + Gray-Card Kelvin/AB/GM)
  *      Menu: 曝光/颜色 -> 斑马线显示 (slot 2, directly below 斑马线级别)
  *      Rows: 0x1700..0x1702 (3 rows), Res: 0x02ff47c0..0x02ff47c5
- *  - MID 0x63e: 多重曝光(实时叠图) (Canon-style 50% LiveView Ghost + 2-Shot Blend)
+ *  - MID 0x63e: 多重曝光(实时叠图) (Full-Screen 640x480 LiveView Ghost + 5-Mode Blend + DCIM Album View)
  *      Menu: 曝光/颜色 -> 颜色/色调 (slot 4, below 自定义滤镜 & Ultra HDR) + Fn!
- *      Rows: 0x1710..0x1714 (5 rows), Res: 0x02ff47e0..0x02ff47e7
+ *      Rows: 0x1710..0x1715 (6 rows), Res: 0x02ff47e0..0x02ff47ef
  * ============================================================================ */
 
 #define R5_RF_MENU_ID          0x63cu
-#define R5_RF_ROW_FIRST        0x16f0u
-#define R5_RF_ROW_COUNT        13u
-#define R5_RF_TITLE_RESOURCE   0x02ff47a0u
-#define R5_RF_NAME_RESOURCE    0x02ff47a1u /* +0..+12 */
-#define R5_RF_HELP_RESOURCE    0x02ff47afu
+#define R5_RF_ROW_FIRST        0x1820u
+#define R5_RF_ROW_COUNT        21u
+#define R5_RF_TITLE_RESOURCE   0x02ff4a00u
+#define R5_RF_NAME_RESOURCE    0x02ff4a01u /* +0..+20 */
+#define R5_RF_HELP_RESOURCE    0x02ff4a1fu
 
 #define R5_SPOT_MENU_ID        0x63du
 #define R5_SPOT_ROW_FIRST      0x1700u
@@ -34,14 +34,14 @@
 
 #define R5_MEXP_MENU_ID        0x63eu
 #define R5_MEXP_ROW_FIRST      0x1710u
-#define R5_MEXP_ROW_COUNT      5u
+#define R5_MEXP_ROW_COUNT      6u
 #define R5_MEXP_TITLE_RESOURCE 0x02ff47e0u
-#define R5_MEXP_NAME_RESOURCE  0x02ff47e1u /* +0..+4 */
-#define R5_MEXP_HELP_RESOURCE  0x02ff47e7u
+#define R5_MEXP_NAME_RESOURCE  0x02ff47e1u /* +0..+5 */
+#define R5_MEXP_HELP_RESOURCE  0x02ff47efu
 
-/* Phase 3 LiveView 50% translucent RGBA4444 texture dimensions (both 16px aligned for landscape & portrait!) */
-#define R5_MEXP_TEX_W          320u
-#define R5_MEXP_TEX_H          208u
+/* Phase 3 Full-Screen LiveView ~53% translucent RGBA4444 texture (640x480 landscape / 480x640 portrait, 16px aligned) */
+#define R5_MEXP_TEX_W          640u
+#define R5_MEXP_TEX_H          480u
 #define R5_MEXP_TEX_PIXELS     (R5_MEXP_TEX_W * R5_MEXP_TEX_H)
 
 extern unsigned char r5_rf_menu_descriptor[0xc0];
@@ -66,8 +66,8 @@ int r5_pro_any_sd_job_enabled(void);
 
 /* LiveView overlay state snapshots (lock-free, GUI thread safe) */
 struct r5_pro_rf_cfg {
- uint32_t mode;        /* 0..12 */
- uint32_t scale_milli; /* 0, 1250, 1500, 2000 */
+ uint32_t mode;        /* 0..20 */
+ uint32_t scale_milli; /* 0, 1150, 1250, 1350, 1500, 1750, 2000, 2500 */
  uint8_t  dark_mask;   /* 0 = bright-line, 1 = semi-transparent dark outer border */
  uint8_t  save_crop;   /* 0 = frame only, 1 = lossless DCT crop to CROP/ */
 };
@@ -86,8 +86,8 @@ struct r5_pro_spot_snap {
 
 struct r5_pro_mexp_snap {
  uint32_t seq;
- uint8_t  mode;        /* 0=off, 1=Avg, 2=Lighten, 3=Screen, 4=Add */
- uint8_t  has_shot1;   /* 1 when 320x214 RGBA4444 ghost is ready */
+ uint8_t  mode;        /* 0=off, 1=Avg, 2=Lighten, 3=Darken, 4=Screen, 5=Add */
+ uint8_t  has_shot1;   /* 1 when 640x480 RGBA4444 ghost is ready */
  uint16_t pad;
 };
 
@@ -96,8 +96,11 @@ void r5_pro_get_spot_snap(struct r5_pro_spot_snap *out);
 void r5_pro_get_mexp_snap(struct r5_pro_mexp_snap *out);
 uint32_t r5_pro_overlay_revision(void);
 int r5_pro_any_overlay_active(void);
+int r5_pro_spot_enabled(void);
+int r5_pro_mexp_is_armed(void);
+void r5_pro_on_exposure(void);
 
-/* Copy Phase 3 Shot #1 320x214 RGBA4444 pixels safely for GPU upload (returns 1 if copied) */
+/* Copy Phase 3 Shot #1 640x480 RGBA4444 pixels safely for GPU upload (returns 1 if copied) */
 int r5_pro_mexp_copy_tex(uint16_t *dst_pixels, uint32_t *out_seq);
 
 /* Post-capture background SD processor (called from r5_uhdr_runtime worker thread) */
@@ -106,7 +109,7 @@ typedef int (*r5_pro_log_fn)(unsigned drv, const char *tag, const char *name,
 void r5_pro_media_ready(char drv, r5_pro_log_fn log_fn);
 void r5_pro_tick_diag(char drv, r5_pro_log_fn log_fn);
 void r5_pro_on_new_jpg(char drv, const char *dname, const char *jname,
-                       const char *jpg_path, const r5_uhdr_io *io, r5_pro_log_fn log_fn);
+                       const char *jpg_path, int has_arw, const r5_uhdr_io *io, r5_pro_log_fn log_fn);
 
 /* Pure testable math helpers */
 void r5_pro_compute_spot_hud(uint8_t mode, uint8_t ire, uint8_t flags, uint8_t phase,

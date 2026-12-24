@@ -299,11 +299,16 @@ static uint64_t sound_menu_event(uint64_t controller,uint64_t message,uint64_t c
   uintptr_t presenter=sound_parent_presenter(controller,scene,table,update);
   if(presenter){
    unsigned dirty=0;
-   if((id==R5SOUND_MENU_ID||id==R5SOUND_VOLUME_MENU_ID||id==R5FOCUS_MENU_ID||id==R5FOCUS_VOLUME_MENU_ID)&&r5sound_menu_gui_changed()){
+   if((id==R5SOUND_MENU_ID||id==R5SOUND_VOLUME_MENU_ID||id==R5FOCUS_MENU_ID||id==R5FOCUS_VOLUME_MENU_ID||
+       id==R5RECSTART_MENU_ID||id==R5RECSTART_VOLUME_MENU_ID||id==R5RECSTOP_MENU_ID||id==R5RECSTOP_VOLUME_MENU_ID)&&r5sound_menu_gui_changed()){
     ((F2)A(0x1bdfb0c))(controller,R5SOUND_MENU_ID);
     ((F2)A(0x1bdfb0c))(controller,R5SOUND_VOLUME_MENU_ID);
     ((F2)A(0x1bdfb0c))(controller,R5FOCUS_MENU_ID);
     ((F2)A(0x1bdfb0c))(controller,R5FOCUS_VOLUME_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5RECSTART_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5RECSTART_VOLUME_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5RECSTOP_MENU_ID);
+    ((F2)A(0x1bdfb0c))(controller,R5RECSTOP_VOLUME_MENU_ID);
     dirty=1;
    }
    if(r5_lenswb_menu_gui_changed()){

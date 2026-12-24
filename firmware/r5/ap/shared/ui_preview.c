@@ -73,7 +73,8 @@ static struct r5_ui_guide_slot *guide(void *p) {
 static unsigned guide_shootmode(void *presenter, unsigned row, unsigned page) {
     unsigned allowed = page ? r5_ui_original_guide_shootmode_1(presenter, row) :
                               r5_ui_original_guide_shootmode_0(presenter, row);
-    if (!allowed && row == (page ? 3u : 4u) && r5_pro_any_overlay_active()) {
+    if (!allowed && row == (page ? 3u : 4u) &&
+        (r5_pro_any_overlay_active() || r5_ui_page_has_dirty_slots(page))) {
         return 1u;
     }
     return allowed;
@@ -87,7 +88,8 @@ unsigned r5_ui_guide_shootmode_1(void *presenter, unsigned row) { return guide_s
 static unsigned guide_big6(void *presenter, unsigned row, unsigned page) {
     unsigned allowed = page ? r5_ui_original_guide_big6_1(presenter, row) :
                               r5_ui_original_guide_big6_0(presenter, row);
-    if (!allowed && row == (page ? 3u : 4u) && r5_pro_any_overlay_active()) {
+    if (!allowed && row == (page ? 3u : 4u) &&
+        (r5_pro_any_overlay_active() || r5_ui_page_has_dirty_slots(page))) {
         return 1u;
     }
     return allowed;
@@ -104,7 +106,8 @@ static unsigned guide_model(void *presenter, unsigned row, unsigned page) {
     uint32_t selected = r5_aspect_token();
     int has_asp = (r5_ui_selection_id(selected) != 0u);
     int pro_on = r5_pro_any_overlay_active();
-    if (allowed || row != (page ? 3u : 4u) || (!has_asp && !pro_on)) return allowed;
+    int page_dirty = r5_ui_page_has_dirty_slots(page);
+    if (allowed || row != (page ? 3u : 4u) || (!has_asp && !pro_on && !page_dirty)) return allowed;
     uint32_t col = get32(presenter, page ? 0x478c0 : 0x4ff14);
     if (col != 16u) return allowed;
     unsigned char *parameters = getptr(presenter, page ? 0x1e0 : 0x270);
@@ -112,7 +115,7 @@ static unsigned guide_model(void *presenter, unsigned row, unsigned page) {
     unsigned char *parameter = getptr(parameters, row * 16 + 8);
     struct r5_ui_guide_slot *s = guide(parameter);
     if (!s || s < r5_ui_guides + page * 6 || s >= r5_ui_guides + (page + 1) * 6) return allowed;
-    if (pro_on) return 1;
+    if (pro_on || r5_ui_slot_is_dirty((unsigned)(s - r5_ui_guides))) return 1;
     if (!parameter[0x44] || !s->token || s->token != selected) return allowed;
     return 1;
 }
@@ -141,7 +144,8 @@ void r5_ui_guide_produce(void *context, void *parameter, void *changed, const vo
                      __ATOMIC_RELEASE);
     int has_aspect = (r5_ui_selection_id(selected) != 0u) &&
                      disp_mode == 2u && get32(snapshot, 0x24b0) == 0u;
-    int has_pro = r5_pro_any_overlay_active();
+    int slot_dirty = s ? r5_ui_slot_is_dirty((unsigned)(s - r5_ui_guides)) : 0;
+    int has_pro = r5_pro_any_overlay_active() || slot_dirty;
     if (!s || (!has_aspect && !has_pro)) {
         r5_ui_native_guide_producer(context, parameter, changed, snapshot); return;
     }
@@ -183,7 +187,15 @@ void r5_ui_guide_update(void *owner) {
     int has_pro = (s && r5_pro_any_overlay_active());
 
     if (!has_pro) {
-        if (slot_idx < 12u) r5_ui_destroy_pro_slot(owner, slot_idx);
+        int was_dirty = (slot_idx < 12u) ? r5_ui_slot_is_dirty(slot_idx) : 0;
+        if (was_dirty) {
+            r5_ui_destroy_pro_slot(owner, slot_idx);
+            if (!has_aspect) {
+                /* Tear down synthetic par[0x44] forced by cleanup pass so native hides owner cleanly. */
+                parameter[0x2c] = 0u;
+                parameter[0x44] = 0u;
+            }
+        }
         r5_ui_original_guide_update(owner);
         if (!has_aspect) return;
         r5_ui_preview snapshot = {.viewport = {get32(parameter, 0x30), get32(parameter, 0x34),

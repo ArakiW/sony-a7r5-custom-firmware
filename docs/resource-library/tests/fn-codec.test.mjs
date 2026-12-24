@@ -46,10 +46,18 @@ test('FN3CFG.BIN v3 honors page1Override=false and rejects corrupt CRC or cross-
   assert.equal(isSlotAllowed(0x430, false), true);
   assert.equal(isSlotAllowed(0x430, true), true);
   assert.equal(isSlotAllowed(0x63b, false), true);
-  assert.equal(isSlotAllowed(0x642, true), false);
+  assert.equal(isSlotAllowed(0x636, false), true);
+  assert.equal(isSlotAllowed(0x636, true), false); // Still-only Shutter Sound
+  assert.equal(isSlotAllowed(0x639, false), true);
+  assert.equal(isSlotAllowed(0x639, true), false); // Still-only AF Sound
+  assert.equal(isSlotAllowed(0x642, false), true); // HD60 Half-Shutter Hi-Res LV
+  assert.equal(isSlotAllowed(0x642, true), true);
   assert.equal(isSlotAllowed(0x643, false), true);
   assert.equal(isSlotAllowed(0x644, false), true);
-  assert.equal(isSlotAllowed(0x645, true), false);
+  assert.equal(isSlotAllowed(0x645, false), false); // Movie-only REC Start Sound
+  assert.equal(isSlotAllowed(0x645, true), true);
+  assert.equal(isSlotAllowed(0x647, false), false); // Movie-only REC Stop Sound
+  assert.equal(isSlotAllowed(0x647, true), true);
   assert.equal(isSlotAllowed(0x1e9, false), false);
   assert.equal(isSlotAllowed(0x1e9, true), true);
   assert.equal(isSlotAllowed(0x429, false), false);

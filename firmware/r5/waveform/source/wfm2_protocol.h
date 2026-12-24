@@ -40,6 +40,7 @@
 #define WFM2_IPC_CP_QUEUE          0x90030001u
 #define WFM2_IPC_ORIENT_TAG        0xe8u
 #define WFM2_IPC_ORIENT_VER        1u
+#define WFM2_IPC_GATE_VER          2u /* p[2]: bit0=wfm_en, bit1=spot_en */
 #define WFM2_IPC_ORIENT_MAGIC      0x4f4d4657u /* "WFMO" little-endian */
 #define WFM2_IPC_ORIENT_XOR        0x5au
 #define WFM2_IPC_ORIENT_LEN        12u

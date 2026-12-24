@@ -15,7 +15,7 @@ int main(void) {
     assert(still_p[0][0] == 0x4fbu && still_p[0][11] == 0x1e6u);
     assert(movie_p[0][0] == 0x1f0u && movie_p[0][11] == 0x159u);
     assert(still_p[1][0] == 0x635u && still_p[1][6] == 0x643u && still_p[1][7] == 0x644u && still_p[1][9] == 0x430u && still_p[1][11] == 0x638u);
-    assert(movie_p[1][0] == 0x635u && movie_p[1][1] == 0x636u && movie_p[1][2] == 0x146u && movie_p[1][3] == 0x429u && movie_p[1][4] == 0x1e9u);
+    assert(movie_p[1][0] == 0x635u && movie_p[1][1] == 0x645u && movie_p[1][2] == 0x146u && movie_p[1][3] == 0x429u && movie_p[1][4] == 0x1e9u && movie_p[1][11] == 0x647u);
     assert(still_p[2][0] == 0x021u && still_p[2][1] == 0x0aeu && still_p[2][11] == 0x18cu);
     assert(movie_p[2][0] == 0x022u && movie_p[2][1] == 0x0aeu && movie_p[2][11] == 0x427u);
     for (int p = 0; p < 3; p++) {
@@ -30,10 +30,14 @@ int main(void) {
     assert(!r5_fn_slot_allowed(0x1e9u, 0) && r5_fn_slot_allowed(0x1e9u, 1)); /* SelectLUT Movie-only */
     assert(!r5_fn_slot_allowed(0x429u, 0) && r5_fn_slot_allowed(0x429u, 1)); /* DisplayLUT Movie-only */
     for (uint32_t m = 0x635u; m <= 0x644u; m++) {
-        assert(r5_fn_slot_allowed(m, 0) && r5_fn_slot_allowed(m, 1));
+        assert(r5_fn_slot_allowed(m, 0));
+        int still_only_sound = (m == 0x636u || m == 0x637u || m == 0x639u || m == 0x63au);
+        assert(r5_fn_slot_allowed(m, 1) == !still_only_sound);
     }
-    assert(!r5_fn_slot_allowed(0x645u, 0) && !r5_fn_slot_allowed(0x645u, 1));
-    assert(!r5_fn_slot_allowed(0x646u, 0) && !r5_fn_slot_allowed(0x646u, 1));
+    assert(!r5_fn_slot_allowed(0x645u, 0) && r5_fn_slot_allowed(0x645u, 1));  /* REC Start Movie-only */
+    assert(!r5_fn_slot_allowed(0x646u, 0) && !r5_fn_slot_allowed(0x646u, 1)); /* volume submenu */
+    assert(!r5_fn_slot_allowed(0x647u, 0) && r5_fn_slot_allowed(0x647u, 1));  /* REC Stop Movie-only */
+    assert(!r5_fn_slot_allowed(0x648u, 0) && !r5_fn_slot_allowed(0x648u, 1)); /* volume submenu */
     assert(!r5_fn_slot_allowed(0x000u, 0) && !r5_fn_slot_allowed(0x000u, 1));
     assert(!r5_fn_slot_allowed(0x123u, 0) && !r5_fn_slot_allowed(0x999u, 1));
     assert(r5_fn_slot_allowed(0x430u, 0) && r5_fn_slot_allowed(0x430u, 1));
@@ -87,6 +91,14 @@ int main(void) {
         bad_m[2][1] = 0x021u; /* Still-only slot in Movie page -> must reject! */
         r5_fn_encode_cfg(0u, 1u, bad_s, bad_m, raw);
         assert(r5_fn_decode_cfg(raw, sizeof(raw), &op, &of, still_p, movie_p) != 0);
+
+        /* Legacy Movie 0x636 / 0x639 slots auto-migrate cleanly to 0x645 / 0x647 */
+        r5_fn_default_pages(bad_s, bad_m);
+        bad_m[1][1] = 0x636u;
+        bad_m[1][11] = 0x639u;
+        r5_fn_encode_cfg(0u, 1u, bad_s, bad_m, raw);
+        assert(r5_fn_decode_cfg(raw, sizeof(raw), &op, &of, still_p, movie_p) == 0);
+        assert(movie_p[1][1] == 0x645u && movie_p[1][11] == 0x647u);
     }
 
     /* 4. Swipe state machine tests */

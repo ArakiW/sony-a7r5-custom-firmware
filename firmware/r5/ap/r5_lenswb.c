@@ -164,7 +164,7 @@ static uint16_t g_matched_b_q8;
 static uint32_t g_cfg_dirty;
 static uint32_t g_sync_dirty;
 static uint32_t g_need_query;
-static uint32_t g_query_ticks;
+static uint64_t g_last_query_ms;
 static uint32_t g_boot_done;
 static uint32_t g_revision;
 static uint32_t g_gui_revision;
@@ -213,6 +213,7 @@ int r5_lenswb_menu_commit(unsigned alias) {
     STORE(&g_cfg_dirty, 1u);
     STORE(&g_sync_dirty, 1u);
     __atomic_fetch_add(&g_revision, 1u, __ATOMIC_RELEASE);
+    r5_session_wake();
     return 0;
 }
 
@@ -505,6 +506,7 @@ int r5_lenswb_inbound(const uint8_t *p, uint32_t source) {
     } else {
         STORE(&g_rx_overflow, 1u);
     }
+    r5_session_wake();
     return 1;
 }
 
@@ -588,13 +590,26 @@ void r5_lenswb_service(void) {
         send_set_wb();
     }
 
-    /* 4. Immediate boot/wake force query + gentle ~1s change-only hot-swap poll (only when table loaded). */
+    /* 4. Immediate boot/wake force query + gentle 3s real-time hot-swap poll (independent of loop cadence). */
     if (LOAD(&g_table_valid)) {
+        struct lwb_ts { int64_t sec, ns; };
+        typedef int (*lwb_clk_fn)(int, struct lwb_ts *);
+        static lwb_clk_fn cached_clk;
+        lwb_clk_fn clk = LOAD(&cached_clk);
+        if (!clk) {
+            clk = (lwb_clk_fn)r5_stage411_dlsym(0, "clock_gettime");
+            if (clk) STORE(&cached_clk, clk);
+        }
+        uint64_t now_ms = 0u;
+        struct lwb_ts ts;
+        if (clk && clk(1, &ts) == 0 && ts.sec >= 0 && ts.ns >= 0) {
+            now_ms = (uint64_t)ts.sec * 1000u + (uint64_t)ts.ns / 1000000u;
+        }
         if (__atomic_exchange_n(&g_need_query, 0u, __ATOMIC_ACQ_REL)) {
-            g_query_ticks = 0u;
+            g_last_query_ms = now_ms;
             send_query_lens(1u);
-        } else if (++g_query_ticks >= 10u) {
-            g_query_ticks = 0u;
+        } else if (now_ms >= g_last_query_ms + 3000u) {
+            g_last_query_ms = now_ms;
             send_query_lens(0u);
         }
     }

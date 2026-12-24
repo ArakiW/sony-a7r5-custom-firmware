@@ -20,6 +20,8 @@ void r5_ui_draw_sprite(void *widget, const r5_ui_rect *rectangles);
 void r5_ui_draw_pro_overlays(void *owner, unsigned slot_idx, const r5_ui_rect *vp,
                              unsigned dir, unsigned flip);
 void r5_ui_destroy_pro_slot(void *owner, unsigned slot_idx);
+int r5_ui_slot_is_dirty(unsigned slot_idx);
+int r5_ui_page_has_dirty_slots(unsigned page);
 void r5_ui_gui_tick(void);
 void r5_ui_get_diag(uint32_t out[6]);
 void r5_ui_draw_get_diag(uint32_t out[3]);
