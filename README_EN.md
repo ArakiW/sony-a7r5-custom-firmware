@@ -14,8 +14,8 @@
 >
 > | Resource | View Online (GitHub) | Direct Download / Usage | Details |
 > |---|---|---|---|
-> | **🇺🇸 English Manual** | **[📖 Read English User Manual Online](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | **[⬇️ Download English PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | 20 Pages A4 · Ver. 4.39 · ~6.5 MB |
-> | **🇨🇳 简体中文说明书** | **[📘 在线阅读简体中文说明书](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | **[⬇️ 下载中文版 PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | 20 页全彩 A4 · Ver. 4.39 · ~9.8 MB |
+> | **🇺🇸 English Manual** | **[📖 Read English User Manual Online](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | **[⬇️ Download English PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_EN.pdf)** | 20 Pages A4 · Ver. 4.39 · ~6.7 MB |
+> | **🇨🇳 简体中文说明书** | **[📘 在线阅读简体中文说明书](docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | **[⬇️ 下载中文版 PDF](https://github.com/ArakiW/sony-a7r5-custom-firmware/raw/main/docs/manuals/Sony_A7R5_Custom_Firmware_Manual_ZH.pdf)** | 20 页全彩 A4 · Ver. 4.39 · ~10.0 MB |
 > | **📦 SD Card Ready Pack (v4.39)** | **[🚀 Open v4.39 Release](https://github.com/ArakiW/sony-a7r5-custom-firmware/releases/tag/v4.39)** | **[⬇️ SD Card Ready Pack ZIP](https://github.com/ArakiW/sony-a7r5-custom-firmware/releases/download/v4.39/A7R5_v4.39_SD_Card_Ready_Pack.zip)** · **[🎵 67 Sounds Pack ZIP](https://github.com/ArakiW/sony-a7r5-custom-firmware/releases/download/v4.39/A7R5_v4.39_Sounds_67_R5S_Pack.zip)** | 30-slot `R5NATIVE.BIN`, `DCAL.BIN`, `FN3CFG.BIN`, `LENSWB.BIN`, False Color LUT & 67 `.R5S` clips |
 > | **🤖 AI Auto Backup & Deploy Prompt** | **[🚀 Copy Ready-to-Use AI Prompt (EN + ZH)](docs/AUTO_DEPLOY_PROMPT.md)** | Paste into Antigravity / Claude Code / Cursor | Enforces mandatory backup, verify & macOS `cp -X` gates |
 
