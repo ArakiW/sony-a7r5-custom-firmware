@@ -8,6 +8,7 @@
 #include "r5_stack_runtime.h"
 #include "r5_dcal.h"
 #include "r5_video_burst.h"
+#include "r5_localsend.h"
 #include <stdint.h>
 #include <stddef.h>
 extern char r5_filter_page_anchor[];
@@ -211,6 +212,7 @@ static unsigned finish_command(unsigned state){
 static void submit(unsigned leave){
  unsigned state;
  g.exit_requested=leave;
+ if(g.focus)r5_filter_ensure_neutral_clook();
  if(!r5_filter_pending() && r5_filter_command_state()==2 && g.focus==r5_filter_selected()){
   g.status=0;if(leave)return_parent();return;
  }
@@ -353,6 +355,17 @@ static uint64_t sound_menu_event(uint64_t controller,uint64_t message,uint64_t c
    }
    if(r5_vidbst_burst_gui_changed()){
     ((F2)A(0x1bdfb0c))(controller,R5_BURST_MENU_ID);
+    dirty=1;
+   }
+   if(r5_localsend_menu_gui_changed()){
+    ((F2)A(0x1bdfb0c))(controller,R5_LOCALSEND_MENU_ID);
+    dirty=1;
+   }
+   static unsigned last_filter_sel;
+   unsigned fsel = r5_filter_selected() | 0x80000000u;
+   if(fsel != last_filter_sel){
+    last_filter_sel = fsel;
+    ((F2)A(0x1bdfb0c))(controller,R5_FILTER_MENU_ID);
     dirty=1;
    }
    static unsigned last_constraint_sig;

@@ -2,11 +2,14 @@
 #define R5_SOUND_MENU437_H
 #include <stdint.h>
 /* 4.36 owns MID635 and rows1660..167e. 4.79 owns MID638 and rows1680..1681.
- * Still Shutter sound owns MID636/637 (rows1610..1659).
+ * NOTE: 0x636 is Sony A7R V 4.00's hardcoded MENU_ID_INVALID sentinel (0x1bd1eb8) —
+ * NEVER register 0x636 in menu_map or is_supported(0x990/0x74c/...) collides and silences
+ * native Movie REC Start/Stop beeps! Still Shutter uses MID64a (with 0x637 volume).
+ * Still Shutter sound owns MID64a/637 (rows1610..1659).
  * Still Focus sound owns MID639/63a (rows1690..16d9).
  * Movie/S&Q REC Start owns MID645/646 (rows1780..17c9).
  * Movie/S&Q REC Stop  owns MID647/648 (rows17d0..1819). */
-#define R5SOUND_MENU_ID 0x636u
+#define R5SOUND_MENU_ID 0x64au
 #define R5SOUND_MAX_FILES 60u
 #define R5SOUND_ROW_FIRST 0x1610u
 #define R5SOUND_ROW_COUNT (R5SOUND_MAX_FILES+1u)

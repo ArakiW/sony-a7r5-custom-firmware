@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Package the R5 4.73 build offline from original R5 inputs.
+"""Package the R5 4.85 build offline from original R5 inputs.
 
-Reviewed AP/CP/WBI/AVCAM/MPR replacements are verified independently. Factory defaults remain original.
-No camera or block-device access is performed.
+AP/CP/WBI/AVCAM/MPR replacements are verified independently; any user-supplied
+2048-bit RSA keypair is accepted for signing. No camera or block-device access is performed.
 """
 import argparse
 import datetime
@@ -82,6 +82,16 @@ class PlainReader:
         data=self.prefix.read(n);return data+self.archive.read(n-len(data))
     def close(self):self.archive.close()
 
+def parse_bcd_version(ver_str):
+    import re
+    m = re.fullmatch(r'([0-9])\.([0-9]{2})', str(ver_str).strip())
+    require(m is not None, f'Invalid firmware version {ver_str!r}: must be X.YY (e.g. 4.45 or 5.00)')
+    major, minor = int(m.group(1)), int(m.group(2))
+    return major, minor, int(f'{major:02d}', 16), int(f'{minor:02d}', 16)
+
+def bcd_to_int(b):
+    return (b >> 4) * 10 + (b & 0x0f)
+
 def verify_plain(package,layout,prefix,total,iv):
     body_size=layout['signed_size']-16
     ecb=AES.new(constants.key_aes,AES.MODE_ECB)
@@ -108,7 +118,8 @@ def verify_plain(package,layout,prefix,total,iv):
             digest.update(payload);offset+=len(payload);blocks+=len(words);done+=len(encoded)
     require(offset==total and expected.read(1)==b'','Incomplete verification');expected.close()
     head=FdatHeader.unpack(io.BytesIO(prefix[:512]));fs=FdatFileSystemHeader.unpack(head.fileSystemHeaders,0)
-    require((head.versionMajor,head.versionMinor)==(4,int(VERSION.split('.')[1], 16)) and head.model==0x11030080 and head.region==0 and
+    _, _, want_maj_bcd, want_min_bcd = parse_bcd_version(VERSION)
+    require((head.versionMajor,head.versionMinor)==(want_maj_bcd,want_min_bcd) and head.model==0x11030080 and head.region==0 and
             head.modeType==b'U' and head.luwFlag==b'N','Wrong '+VERSION+' target header')
     require(head.firmwareOffset==len(prefix) and head.firmwareSize==TAR.stat().st_size and
             fs.offset==512 and fs.size==len(prefix)-512 and zlib.crc32(prefix[12:512])==head.checksum,'Wrong FDAT geometry/CRC')
@@ -126,21 +137,24 @@ def build_package():
     require(digest_file(donor)=='51e1176a255a9a4b4782dfbcfa6c5f332b71173bdfe9ed2bcf4fca6bcbc6c2e2','Wrong original DAT')
     public=ROOT/'inputs/public.pem'
     private=ROOT/'inputs/private.pem'
-    if PUBLIC_SHA256 not in ('any', '*'):
-        require(digest_file(public)==PUBLIC_SHA256.lower(),'Wrong signing public key')
+    actual_public_sha=digest_file(public)
     pub,key=RSA.import_key(public.read_bytes()),RSA.import_key(private.read_bytes())
     require(key.has_private() and key.size_in_bits()==2048 and (key.n,key.e)==(pub.n,pub.e) and
-            private.stat().st_mode&0o777==0o600,'Signing identity or permission mismatch')
+            (os.name != 'posix' or private.stat().st_mode&0o777==0o600),'Signing identity or permission mismatch')
     with (ROOT/'inputs/original.fdat').open('rb') as f:
         old_header=f.read(512)
         head=FdatHeader.unpack(io.BytesIO(old_header));oldfs=FdatFileSystemHeader.unpack(head.fileSystemHeaders,0)
         require(head.model==0x11030080 and head.region==0 and head.firmwareSize==TAR.stat().st_size and
                 zlib.crc32(old_header[12:])==head.checksum,'Wrong original plaintext header')
         f.seek(oldfs.offset);require(f.read(oldfs.size)==(ROOT/'inputs/updater.img').read_bytes(),'Updater source mismatch')
-    header=bytearray(old_header);header[32:34]=bytes((int(VERSION.split('.')[1], 16),4))
+    base_major, base_minor = bcd_to_int(head.versionMajor), bcd_to_int(head.versionMinor)
+    tgt_major, tgt_minor, tgt_maj_bcd, tgt_min_bcd = parse_bcd_version(VERSION)
+    require((tgt_major, tgt_minor) > (base_major, base_minor),
+            f'Target version {VERSION} must be strictly higher than base official firmware {base_major}.{base_minor:02d}')
+    header=bytearray(old_header);header[32:34]=bytes((tgt_min_bcd, tgt_maj_bcd))
     struct.pack_into('<I',header,48,512+len(updater));struct.pack_into('<I',header,72,len(updater))
     struct.pack_into('<I',header,8,zlib.crc32(header[12:]))
-    allowed={8,9,10,11,32}
+    allowed={8,9,10,11,32,33}
     require(all(i in allowed for i,(a,b) in enumerate(zip(old_header,header)) if a!=b),'Unexpected header change')
     (OUT/f'FDAT.header.{VERSION}.bin').write_bytes(header)
     prefix=bytes(header)+updater;total=len(prefix)+TAR.stat().st_size;blocks=(total+1019)//1020
@@ -204,7 +218,7 @@ def build_package():
         output=str(package), output_bytes=package.stat().st_size,
         output_sha256=digest_file(package), source_sha256=SOURCE_SHA,
         reference_stream_compared=REFERENCE_DAT is not None,
-        public_key_sha256=digest_file(public),
+        public_key_sha256=actual_public_sha,
         source_repository='https://github.com/Erlla/sony-a7m4-custom-firmware',
         source_commit=comp['upstream_commit'],
         source_repository_scope='Inherited 4.65 base features only; aspect storage fix uses the user supplied R5 reference',
@@ -220,7 +234,7 @@ def build_package():
         signing_algorithm='RSASSA-PKCS1-v1_5 / SHA-256', openssl_verification=openssl,
         saved_signature_valid=True, tampered_signature_rejected=True, outer_crc_valid=True,
         non_fdat_metadata_unchanged=True, plaintext_verification=plain,
-        same_previously_installed_custom_key=True, same_version_bypass_added=False,
+        same_previously_installed_custom_key=(actual_public_sha == PUBLIC_SHA256), same_version_bypass_added=False,
         camera_io_performed=False, device_acceptance_tested=False,
         boot_recovery_tested=False, nor_write_or_readback_performed=False,
         limitations=[

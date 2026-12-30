@@ -20,6 +20,9 @@ unsigned r5_filter_row_available_direct(void *,unsigned);
 unsigned r5_filter_row_parent(void *,unsigned);
 unsigned r5_filter_menu_selected(void);
 void r5_filter_menu_select(unsigned);
+void r5_filter_ensure_neutral_clook(void);
+void r5_clook_stage_hook(uint32_t);
+void r5_clook_commit_hook(uint32_t);
 const char *r5_filter_menu_text(unsigned);
 /* Replaces only the resource-overload call at 0x1885b38. */
 void r5_filter_menu_name_draw(void *,unsigned);

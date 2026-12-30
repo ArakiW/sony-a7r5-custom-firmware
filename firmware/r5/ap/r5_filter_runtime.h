@@ -4,6 +4,7 @@
 unsigned r5_filter_selected(void);
 unsigned r5_filter_pending(void);
 int r5_filter_request(unsigned);
+void r5_filter_auto_off(void);
 unsigned r5_filter_command_state(void);
 unsigned r5_filter_command_sequence(void);
 void r5_filter_refresh_construct425(void *,const void *);

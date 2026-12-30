@@ -45,6 +45,8 @@ uint32_t r5_stack_fstack_mode(void);
 uint32_t r5_stack_pxshift_mode(void);
 int r5_stack_any_enabled(void);
 int r5_stack_collecting_active(uint32_t now_ms);
+char r5_stack_fstack_active_drv(void);
+int r5_stack_copy_file_io(const r5_uhdr_io *io, const char *src_path, const char *dst_path);
 
 typedef int (*r5_stack_log_fn)(unsigned drv, const char *tag, const char *name,
                                int rc, const uint32_t *vals, unsigned nvals);

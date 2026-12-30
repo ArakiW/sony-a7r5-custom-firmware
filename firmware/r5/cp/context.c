@@ -1,12 +1,12 @@
 #include "context.h"
 #include "owners.h"
 #include "control.h"
-/* Descriptor Look byte to native still/movie profile. Zero rows are
- * unrecognized; ST is distinguishable by its nonzero movie profile. */
+/* Descriptor Look byte to native still/movie profile.
+ * Ver. 4.41 strict mutual exclusion: Custom Filter binds ONLY to neutral ST
+ * ([0] = {0, 21}) so FL2/FL3/BW/SE/VV/etc. never mix with or tint custom filters
+ * and immediately render 100% native color the instant the user switches Look. */
 static const uint8_t look_profile[][2]={
- [0]={0,21},[1]={1,22},[2]={2,23},[3]={6,27},[5]={53,53},
- [13]={53,53},[15]={41,45},[16]={42,46},[17]={43,47},
- [18]={44,48},[19]={54,56},[20]={55,57},
+ [0]={0,21},
 };
 void od_color_accept(void){
  const uintptr_t color_field=0x157aa10u+0xa40u;

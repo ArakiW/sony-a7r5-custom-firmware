@@ -29,31 +29,34 @@ def identity(path):
 def save(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 
 def load_inputs(path, *, signing=False):
-    values = json.loads(Path(path).read_text())
-    paths = {key: Path(value).expanduser().resolve() for key, value in values.items()}
+    cfg_path = Path(path).expanduser().resolve()
+    base_dir = cfg_path.parent
+    values = json.loads(cfg_path.read_text(encoding='utf-8'))
+    paths = {}
+    for key, value in values.items():
+        p = Path(value).expanduser()
+        paths[key] = (p if p.is_absolute() else (base_dir / p)).resolve()
     locked = json.loads((HERE / 'inputs.lock.json').read_text())
-    pub_override = os.environ.get('R5_PUBLIC_KEY_SHA256', '').strip()
     for key, expected in locked.items():
         actual = paths.get(key)
         if key == 'sony_public_key' and (actual is None or not actual.is_file()):
             paths.pop(key, None)
             continue
-        if key == 'public_key' and pub_override:
-            if actual is None or not actual.is_file():
-                raise ValueError('Wrong or unavailable immutable input: ' + key)
-            if pub_override not in ('any', '*') and identity(actual)['sha256'] != pub_override.lower():
-                raise ValueError('Wrong or unavailable immutable input: ' + key)
-            continue
         if actual is None or not actual.is_file() or identity(actual) != expected:
             raise ValueError('Wrong or unavailable immutable input: ' + key)
     if signing:
-        private = paths['private_key']
-        if not private.is_file() or private.stat().st_mode & 0o777 != 0o600:
-            raise ValueError('Signing private key must exist with mode 0600')
+        public = paths.get('public_key')
+        private = paths.get('private_key')
+        if public is None or not public.is_file():
+            raise ValueError('Signing public key must exist (generate your own RSA-2048 keypair locally)')
+        if private is None or not private.is_file():
+            raise ValueError('Signing private key must exist')
+        if os.name == 'posix' and private.stat().st_mode & 0o777 != 0o600:
+            raise ValueError('Signing private key must have mode 0600 on POSIX systems')
     return paths
 
 

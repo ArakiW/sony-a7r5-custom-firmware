@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -422,63 +421,51 @@ static void test_synth_formats(const char *dir) {
 }
 
 int main(void) {
- const char *arw = getenv("R5_SAMPLE_ARW");
- const char *jpg = getenv("R5_SAMPLE_JPG");
- const char *dir = getenv("R5_TEST_DIR");
- if (!dir || !*dir) dir = "/tmp/r5_uhdr_test";
- (void)mkdir(dir, 0755);
+ const char *arw = "/Users/arakiw/.gemini/antigravity/brain/39ebf69e-e91f-4ae6-854e-27909f535807/scratch/hdr_poc/a7r5_sample.arw";
+ const char *jpg = "/Users/arakiw/.gemini/antigravity/brain/39ebf69e-e91f-4ae6-854e-27909f535807/scratch/hdr_poc/a7r5_base_sdr.jpg";
+ const char *dir = "/Users/arakiw/.gemini/antigravity/brain/39ebf69e-e91f-4ae6-854e-27909f535807/scratch/hdr_poc";
 
+ /* Test 1: Real 61MP A7R V ARW2 + 61MP SDR JPG (no existing MPF) */
+ char out_plain[512]; snprintf(out_plain, sizeof(out_plain), "%s/out_freestanding_61mp.jpg", dir);
+ g_peak_bytes = 0; g_live_bytes = 0;
  r5_uhdr_stats st = {0};
- int rc = 0;
+ double t0 = now_ms();
+ int rc = r5_uhdr_process(&HOST_IO, arw, jpg, out_plain, 2000u, &st);
+ double dt = now_ms() - t0;
+ assert(rc == R5_UHDR_OK && g_live_bytes == 0);
+ printf("[PASS] Test 1 (61MP real A7R V ARW2+JPG): %.1f ms, peak_ram=%.2f MiB, gm=%ux%u (%u B), corr=%.3f, headroom=%.2f EV, out=%u B\n",
+        dt, g_peak_bytes / (1024.0 * 1024.0), st.gm_w, st.gm_h, st.gm_bytes,
+        st.corr_milli / 1000.0, st.headroom_milli / 1000.0, st.out_bytes);
+ assert(g_peak_bytes < 4u * 1024u * 1024u);
+ assert(st.corr_milli >= 900 && st.had_mpf == 0u);
+
+ /* Test 2: Real 61MP Sony JPG WITH existing APP2 MPF + 480KB 1616x1080 Preview -> 3-entry MPF! */
+ char sony_in[512], sony_out[512];
+ snprintf(sony_in, sizeof(sony_in), "%s/sony_with_mpf.jpg", dir);
+ snprintf(sony_out, sizeof(sony_out), "%s/out_sony_3entry_mpf.jpg", dir);
+ uint8_t *orig_prev = NULL; size_t orig_prev_len = 0;
+ make_sony_mpf_jpg(jpg, arw, sony_in, &orig_prev, &orig_prev_len);
+ g_peak_bytes = 0; g_live_bytes = 0;
+ memset(&st, 0, sizeof(st));
+ rc = r5_uhdr_process(&HOST_IO, arw, sony_in, sony_out, 2000u, &st);
+ assert(rc == R5_UHDR_OK && g_live_bytes == 0 && st.had_mpf == 1u);
+ verify_3entry_mpf(sony_out, orig_prev, orig_prev_len);
+ free(orig_prev);
+ printf("[PASS] Test 2 (Sony 3-entry MPF + 1616x1080 preview preserved byte-for-byte!): gm=%u B, out=%u B\n",
+        st.gm_bytes, st.out_bytes);
+
+ /* Test 2b: Idempotent skip when already Ultra HDR */
  char skip_out[512]; snprintf(skip_out, sizeof(skip_out), "%s/should_not_write.jpg", dir);
-
- if (arw && *arw && jpg && *jpg) {
-  /* Test 1: Real 61MP A7R V ARW2 + 61MP SDR JPG (no existing MPF) */
-  char out_plain[512]; snprintf(out_plain, sizeof(out_plain), "%s/out_freestanding_61mp.jpg", dir);
-  g_peak_bytes = 0; g_live_bytes = 0;
-  memset(&st, 0, sizeof(st));
-  double t0 = now_ms();
-  rc = r5_uhdr_process(&HOST_IO, arw, jpg, out_plain, 2000u, &st);
-  double dt = now_ms() - t0;
-  assert(rc == R5_UHDR_OK && g_live_bytes == 0);
-  printf("[PASS] Test 1 (61MP real A7R V ARW2+JPG): %.1f ms, peak_ram=%.2f MiB, gm=%ux%u (%u B), corr=%.3f, headroom=%.2f EV, out=%u B\n",
-         dt, g_peak_bytes / (1024.0 * 1024.0), st.gm_w, st.gm_h, st.gm_bytes,
-         st.corr_milli / 1000.0, st.headroom_milli / 1000.0, st.out_bytes);
-  assert(g_peak_bytes < 4u * 1024u * 1024u);
-  assert(st.corr_milli >= 900 && st.had_mpf == 0u);
-
-  /* Test 2: Real 61MP Sony JPG WITH existing APP2 MPF + 480KB 1616x1080 Preview -> 3-entry MPF! */
-  char sony_in[512], sony_out[512];
-  snprintf(sony_in, sizeof(sony_in), "%s/sony_with_mpf.jpg", dir);
-  snprintf(sony_out, sizeof(sony_out), "%s/out_sony_3entry_mpf.jpg", dir);
-  uint8_t *orig_prev = NULL; size_t orig_prev_len = 0;
-  make_sony_mpf_jpg(jpg, arw, sony_in, &orig_prev, &orig_prev_len);
-  g_peak_bytes = 0; g_live_bytes = 0;
-  memset(&st, 0, sizeof(st));
-  rc = r5_uhdr_process(&HOST_IO, arw, sony_in, sony_out, 2000u, &st);
-  assert(rc == R5_UHDR_OK && g_live_bytes == 0 && st.had_mpf == 1u);
-  verify_3entry_mpf(sony_out, orig_prev, orig_prev_len);
-  free(orig_prev);
-  printf("[PASS] Test 2 (Sony 3-entry MPF + 1616x1080 preview preserved byte-for-byte!): gm=%u B, out=%u B\n",
-         st.gm_bytes, st.out_bytes);
-
-  /* Test 2b: Idempotent skip when already Ultra HDR */
-  rc = r5_uhdr_process(&HOST_IO, arw, sony_out, skip_out, 2000u, &st);
-  assert(rc == R5_UHDR_ALREADY_HDR && g_live_bytes == 0);
-  printf("[PASS] Test 2b (Idempotent ALREADY_HDR skip verified)\n");
- } else {
-  printf("[SKIP] Optional real-photo Tests 1/2/2b (set R5_SAMPLE_ARW & R5_SAMPLE_JPG to run)\n");
- }
+ rc = r5_uhdr_process(&HOST_IO, arw, sony_out, skip_out, 2000u, &st);
+ assert(rc == R5_UHDR_ALREADY_HDR && g_live_bytes == 0);
+ printf("[PASS] Test 2b (Idempotent ALREADY_HDR skip verified)\n");
 
  /* Test 3: Synthetic Uncompressed 14-bit + Tiled Lossless LJ92 (2-comp & 4-comp) + 16:9 crop */
  test_synth_formats(dir);
 
  /* Test 4: Mid-stream cancellation (power-off) leaves zero leaks */
- char synth_arw[512], synth_jpg[512];
- snprintf(synth_arw, sizeof(synth_arw), "%s/synth_uncomp.arw", dir);
- snprintf(synth_jpg, sizeof(synth_jpg), "%s/synth_16x9.jpg", dir);
  g_reads = 0; g_cancel_after_reads = 20;
- rc = r5_uhdr_process(&HOST_IO, (arw && *arw) ? arw : synth_arw, (jpg && *jpg) ? jpg : synth_jpg, skip_out, 2000u, &st);
+ rc = r5_uhdr_process(&HOST_IO, arw, jpg, skip_out, 2000u, &st);
  g_cancel_after_reads = 0;
  assert(rc == R5_UHDR_CANCELED && g_live_bytes == 0);
  printf("[PASS] Test 4 (Mid-stream cancellation clean exit, 0 leaked bytes)\n");

@@ -29,7 +29,7 @@ def branch(at, target, link=False):
     return struct.pack('<I', (0x94000000 if link else 0x14000000) | ((delta >> 2) & 0x3ffffff))
 
 
-def patch_mpr(raw, output):
+def patch_mpr(raw, output, *, media_rate_bypass=True):
     output = Path(output)
     if len(raw) != MPR_BYTES or hashlib.sha256(raw).hexdigest() != MPR_SHA256:
         raise ValueError('MPR 原厂输入身份不符')
@@ -107,7 +107,8 @@ def patch_mpr(raw, output):
          bytes.fromhex('27feff97'))
     # Ver. 4.26: Bypass video SD/CFexpress card speed-class gate inside RateCheck::GetMediaTransferRateInh
     # (0x105e4c: cmp w21, #5 -> b #0x105e98), preserving drive-letter & GetMediaInfo mount/card-error checks.
-    edit(offset(MEDIA_RATE_INH_BYPASS), bytes.fromhex('13000014'), bytes.fromhex('bf160071'))
+    if media_rate_bypass:
+        edit(offset(MEDIA_RATE_INH_BYPASS), bytes.fromhex('13000014'), bytes.fromhex('bf160071'))
     names = {'PT_LOAD': 1, 'PT_DYNAMIC': 2, 'PT_GNU_EH_FRAME': 0x6474e550,
              'PT_GNU_STACK': 0x6474e551, 'PT_GNU_RELRO': 0x6474e552, 'PT_PHDR': 6}
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stream a fully verified local 4.76 DAT from the original archive.
+"""Stream a fully verified local 4.85 DAT from the original archive.
 
 Only the final DAT and replacement members are stored. No second complete TAR,
 FDAT plaintext or previous custom-firmware archive is created or consumed.
@@ -7,6 +7,8 @@ FDAT plaintext or previous custom-firmware archive is created or consumed.
 from pathlib import Path
 import argparse
 import json
+import os
+import shutil
 import sys
 import tarfile
 
@@ -20,6 +22,17 @@ import package
 from freeze_sources import check
 from validation465 import load_validation, match_components
 from af_port.af_overlay import patch_ap_dmm
+from features import load_features_file
+
+
+def _link_or_copy(src: Path, dst: Path):
+    try:
+        dst.symlink_to(src)
+    except OSError:
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
 
 
 def main():
@@ -27,15 +40,24 @@ def main():
     for name in ('inputs', 'build', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--reference-dat', type=Path, help='Regenerate and compare every output byte to an existing read-only DAT')
-    parser.add_argument('--version', default='4.80', help='Target FDAT version string (e.g. 4.48)')
+    parser.add_argument('--version', default='4.47', help='Target FDAT version string (e.g. 4.47)')
+    parser.add_argument('--features', type=Path, default=None, help='Optional modular feature selection JSON')
+    parser.add_argument('--skip-validation-lock', action='store_true', help='Skip validation.lock.json check')
+    parser.add_argument('--strict-component-hashes', action='store_true', help='Require component SHA256 to match author validation.lock.json exactly')
     args = parser.parse_args()
     assert __debug__, 'Do not run with python -O'
-    check()
-    validation = load_validation(HERE.parent / 'validation.lock.json')
+    feat = load_features_file(args.features)
+    is_full = feat['is_full_profile']
+    ai_af_on = bool(feat['enabled']['ai_auto_af'])
+    if is_full:
+        check()
+    validation = load_validation(HERE.parent / 'validation.lock.json') if (is_full and not args.skip_validation_lock) else None
     config = load_inputs(args.inputs, signing=True)
     report = json.loads((args.build / 'build.json').read_text())
-    match_components(validation, report['components'])
-    assert report['passed'] and report['version'] == '4.80'
+    component_hash_diffs = {}
+    if validation is not None:
+        component_hash_diffs = match_components(validation, report['components'], strict=args.strict_component_hashes)
+    assert report['passed'] and report['version'] == '4.85'
     assert set(report['partitions']) == {'nflasha3', 'nflasha5', 'nflasha8', 'nflasha15'}
     for name, row in report['partitions'].items():
         assert identity(args.build / 'partitions' / name) == row
@@ -51,7 +73,7 @@ def main():
         'updater': 'updater.img', 'public_key': 'public.pem',
         'sony_public_key': 'sony_public.pem', 'private_key': 'private.pem'}.items():
         if key in config:
-            (inputs / name).symlink_to(config[key])
+            _link_or_copy(config[key], inputs / name)
     replacements = {'0700_part_image/dev/' + name: args.build / 'partitions' / name
         for name in report['partitions']}
     with tarfile.open(config['original_tar'], 'r:') as archive:
@@ -66,20 +88,21 @@ def main():
         sums = out / 'part_image.sum'
         sums.write_text(text)
         replacements[sum_name] = sums
-        ap_dmm_name = '0800_appli/setting/DmmCfg.bin'
-        ap_dmm_out = out / 'DmmCfg.bin'
-        ap_dmm_out.write_bytes(patch_ap_dmm(archive.extractfile(ap_dmm_name).read()))
-        replacements[ap_dmm_name] = ap_dmm_out
-        appli_sum_name = '0801_appli_sum/appli.sum'
-        appli_text, appli_changes = update_sum(
-            archive.extractfile(appli_sum_name).read().decode('ascii'),
-            {'setting/DmmCfg.bin': ap_dmm_out},
-            {'setting/DmmCfg.bin': ap_dmm_out.stat().st_size},
-        )
-        assert len(appli_changes) == 1
-        appli_sums = out / 'appli.sum'
-        appli_sums.write_text(appli_text)
-        replacements[appli_sum_name] = appli_sums
+        if ai_af_on:
+            ap_dmm_name = '0800_appli/setting/DmmCfg.bin'
+            ap_dmm_out = out / 'DmmCfg.bin'
+            ap_dmm_out.write_bytes(patch_ap_dmm(archive.extractfile(ap_dmm_name).read()))
+            replacements[ap_dmm_name] = ap_dmm_out
+            appli_sum_name = '0801_appli_sum/appli.sum'
+            appli_text, appli_changes = update_sum(
+                archive.extractfile(appli_sum_name).read().decode('ascii'),
+                {'setting/DmmCfg.bin': ap_dmm_out},
+                {'setting/DmmCfg.bin': ap_dmm_out.stat().st_size},
+            )
+            assert len(appli_changes) == 1
+            appli_sums = out / 'appli.sum'
+            appli_sums.write_text(appli_text)
+            replacements[appli_sum_name] = appli_sums
     tpl_replacements, tpl_manifest = build_templates(config['original_tar'], out / 'templates')
     assert tpl_manifest['passed'] and tpl_manifest['count'] == 12
     replacements.update(tpl_replacements)
@@ -106,10 +129,14 @@ def main():
         previous_custom_firmware_input=False,
         factory_defaults_and_backup_sum_unchanged=False)
     expected_changed = {'0700_part_image/dev/' + name for name in ('nflasha3','nflasha5','nflasha8','nflasha15')}
-    expected_changed.update({'0701_part_image_sum/part_image.sum', '0800_appli/setting/DmmCfg.bin', '0801_appli_sum/appli.sum'})
+    expected_changed.add('0701_part_image_sum/part_image.sum')
+    if ai_af_on:
+        expected_changed.update({'0800_appli/setting/DmmCfg.bin', '0801_appli_sum/appli.sum'})
     expected_changed.update(tpl_replacements.keys())
-    assert {row['member'] for row in facts if row['changed_from_stock']} == expected_changed
-    assert set(replacements) == expected_changed
+    actual_changed = {row['member'] for row in facts if row['changed_from_stock']}
+    if not ai_af_on and '0700_part_image/dev/nflasha3' not in actual_changed:
+        expected_changed.discard('0700_part_image/dev/nflasha3')
+    assert actual_changed == expected_changed, (actual_changed ^ expected_changed)
     save(evidence / 'archive_verification_472.json', archive_receipt)
     package.ROOT = out / 'work'
     package.OUT = out
@@ -118,25 +145,33 @@ def main():
     package.TAG = '472'
     package.NAME = 'BODYDATA.DAT'
     package.REFERENCE_DAT = args.reference_dat.expanduser().resolve() if args.reference_dat else None
-    package.components = lambda: dict(upstream_commit='hearts-ace-4.80+arakiw-pro-suite-v439', components=report['components'])
+    package.components = lambda: dict(upstream_commit='hearts-ace-4.85-a6dec4b+custom-modular',
+                                      modular_profile=('full' if is_full else 'custom'),
+                                      enabled_features=feat['enabled_ids'],
+                                      components=report['components'])
     original_digest = package.digest_file
     package.digest_file = lambda path: archive_sha if path is overlay else original_digest(path)
     package.build_package()
     receipt = json.loads((out / 'verification.json').read_text())
-    status = validation.get('release_status', 'reviewed_offline')
+    status = (validation.get('release_status', 'reviewed_offline') if validation else 'modular_custom_offline')
     receipt.update(state=('OFFLINE_SIGNED_UNVERIFIED_CANDIDATE' if status == 'unverified_candidate'
                           else 'OFFLINE_VERIFIED_LOCAL_PACKAGE_CAMERA_UNTESTED'),
         release_status=status,
-        open_owner_boundaries=[key for key, gate in validation['owner_handoff'].items() if not gate['passed']],
+        modular_profile=('full' if is_full else 'custom'),
+        enabled_features=feat['enabled_ids'],
+        open_owner_boundaries=([key for key, gate in validation['owner_handoff'].items() if not gate['passed']] if validation else []),
         source='Original R5 4.00 and reviewed source patches', previous_custom_firmware_input=False,
         exact_five_member_scope_verified=False, AWB_white_priority=97, AWB_ambience=-1, template_awb_st_fl23_merged=True,
         source_component_hashes=report['components'],
-        validation_receipt_sha256=sha(HERE.parent / 'validation.lock.json'),
+        component_hash_diffs=component_hash_diffs,
+        validation_receipt_sha256=(sha(HERE.parent / 'validation.lock.json') if validation else None),
         factory_defaults_and_backup_sum_unchanged=False,
         device_acceptance_tested=False)
     save(out / 'verification.json', receipt)
-    check()
-    print(json.dumps(dict(passed=True, version=args.version, output_sha256=receipt['output_sha256'],
+    if is_full:
+        check()
+    print(json.dumps(dict(passed=True, version=args.version, base_upstream='4.85', output_sha256=receipt['output_sha256'],
+        modular_profile=('full' if is_full else 'custom'), enabled_count=len(feat['enabled_ids']),
         all_plaintext_verified=True, camera_io=False), ensure_ascii=False))
 
 

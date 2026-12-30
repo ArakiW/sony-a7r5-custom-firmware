@@ -15,7 +15,7 @@ typedef struct {
  uint32_t starts,stops,imports,last_native,abandoned,volume_step;
  uint32_t installed_bytes,cleanup_fault,cleanup_native,shutter_pending_bind;
  uint32_t focus_unbound,focus_stop_sent,focus_idle_streak,focus_pending_bind;
- uint32_t focus_bind_mode,rec_mode_used;
+ uint32_t focus_bind_mode,shutter_bind_mode,rec_mode_used;
  const uint8_t *encoded;
  r5ss_dmm_extent ap,cp;
  r5ss_mem_map_reply map;
@@ -32,6 +32,7 @@ int r5ss_backend_unload(r5ss_native_backend *);
 int r5ss_backend_stop(void *);
 int r5ss_backend_authorize(void *);
 int r5ss_backend_install(void *,uint32_t generation);
+int r5ss_backend_install_mode(void *,uint32_t generation,uint32_t bind_mode);
 int r5ss_backend_start(void *,uint32_t generation,uint32_t serial);
 r5ss_ops r5ss_backend_ops(r5ss_native_backend *);
 

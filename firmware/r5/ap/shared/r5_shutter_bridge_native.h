@@ -18,6 +18,8 @@ int r5ss_native_focus_check18(uint64_t physical,uint32_t bytes,uint32_t *registe
 int r5ss_native_focus_bind18(uint64_t physical,uint32_t bytes);
 int r5ss_native_focus_bind18_mode(uint64_t physical,uint32_t bytes,uint32_t gain_only);
 int r5ss_native_focus_stop18(void);
+int r5ss_native_gain_bind17_mode(uint64_t physical,uint32_t bytes,uint32_t movie_mode);
+int r5ss_native_gain_unbind17(void);
 int r5ss_native_idle_check17(void);
 int r5ss_native_stop17_best_effort(void);
 /* Mark each power event. No IO or resource ownership changes here. */

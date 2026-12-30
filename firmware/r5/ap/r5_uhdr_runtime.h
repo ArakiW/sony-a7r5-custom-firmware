@@ -49,4 +49,20 @@ void r5_pro_force_rf_crop_off(void);
 void r5_stack_force_fstack_off(void);
 void r5_stack_force_pxshift_off(void);
 
+/* Host-testable dual-card dedup & atomic in-place commit helpers */
+#define R5_UHDR_DEDUP_CAP 256u
+struct r5_uhdr_dedup {
+ uint32_t keys[2][R5_UHDR_DEDUP_CAP];
+ uint32_t wr[2];
+};
+void r5_uhdr_dedup_reset(struct r5_uhdr_dedup *d);
+int  r5_uhdr_dedup_seen_other(const struct r5_uhdr_dedup *d, unsigned slot, uint32_t shot_key);
+void r5_uhdr_dedup_mark(struct r5_uhdr_dedup *d, unsigned slot, uint32_t shot_key);
+
+int r5_uhdr_commit_output(int inplace, char drv, const char *dname, const char *jname,
+                          const char *tmp_path, const char *dst_path,
+                          int (*rm_fn)(const char *),
+                          int (*rn_fn)(const char *, const char *),
+                          int *out_rn_rc, int *out_restore_rc, int *out_kept_both);
+
 #endif

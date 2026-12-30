@@ -28,7 +28,7 @@ def patch_sound_group(image,descriptor,volume_descriptor,focus_descriptor,focus_
   changes.append(dict(offset=at,before=before.hex(),after=after.hex()))
  edit(g+8,struct.pack('<I',16))
  edit(a,struct.pack('<24Q',
-  0x636,descriptor,0,
+  0x64a,descriptor,0,
   0x637,volume_descriptor,0,
   0x639,focus_descriptor,0,
   0x63a,focus_volume_descriptor,0,

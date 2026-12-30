@@ -229,6 +229,18 @@
       "before_addend": 29965704,
       "symbol": "r5_aspect_menu_commit",
       "reason": "Commit native alias126 then persist private choice"
+    },
+    {
+      "va": 92638088,
+      "before_addend": 29815304,
+      "symbol": "r5_clook_stage_hook",
+      "reason": "Auto-disable Custom Filter when user browses/selects Creative Look (0x1f2 stage)"
+    },
+    {
+      "va": 92638096,
+      "before_addend": 29972168,
+      "symbol": "r5_clook_commit_hook",
+      "reason": "Auto-disable Custom Filter when user commits Creative Look (0x1f2 commit)"
     }
   ]
 }

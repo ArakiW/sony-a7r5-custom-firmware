@@ -166,5 +166,20 @@
   "r5_fn_native_post_mouse_release": 23967408,
   "r5_fn_native_rec_badge_produce": 37607448,
   "r5_pro_native_081b_val": 133314416,
-  "r5_native_fl23_load": 49483492
+  "r5_native_fl23_load": 49483492,
+  "r5_native_clook_get": 29384472,
+  "r5_native_clook_stage": 29815304,
+  "r5_native_clook_commit": 29972168,
+  "r5_native_clook_blocked": 29508980,
+  "r5_ls_native_pb_ci0_ptr": 42600968,
+  "r5_ls_native_pb_ci1_ptr": 42601004,
+  "r5_ls_native_pb_tag_ptr": 42612160,
+  "r5_ls_native_pb_send_fn": 28959436,
+  "r5_ls_native_pb_send1_still": 28867708,
+  "r5_ls_native_pb_send1_movie": 28868944,
+  "r5_ls_native_pb_send1_autorev": 28966492,
+  "r5_ls_native_pb_send1_pseudo": 28836572,
+  "r5_ls_native_pb_play_fn_menu": 28867296,
+  "r5_ls_native_rep_send1_continue": 34396220,
+  "r5_ls_native_rep_send1_done": 34396100
 }

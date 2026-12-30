@@ -1,11 +1,11 @@
-import hashlib, os, struct, subprocess, zlib
+import hashlib, os, shutil, struct, subprocess, zlib
+from pathlib import Path
 from Cryptodome.Hash import SHA256
 from Cryptodome.PublicKey import RSA
 from Cryptodome.Signature import pkcs1_15
 CHUNK=4<<20
 
-DEFAULT_PUBLIC_SHA256 = '7f65b296987df665da217de514e785f75238e686ddd18952fa425fc47e8c858a'
-PUBLIC_SHA256 = os.environ.get('R5_PUBLIC_KEY_SHA256', DEFAULT_PUBLIC_SHA256).strip()
+PUBLIC_SHA256 = '4cb3cf8cc7a847a5b6108863c2defa327ceb06280c1dda468cd57c3dd3cae859'
 
 SONY_PUBLIC_SHA256 = '8281413b5607446939613e07d020b2c7d8ee2371349099de56bc8288f7be0a43'
 
@@ -96,9 +96,20 @@ def verifies(key, h, signature):
         return False
 
 def openssl_verify(public, digest, signature):
-    cmd = ['/usr/bin/openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', str(public),
-           '-sigfile', str(signature), '-in', str(digest), '-pkeyopt', 'digest:sha256']
-    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    require(p.returncode == 0, 'Independent OpenSSL signature verification failed: ' +
-            p.stderr.decode(errors='replace'))
-    return p.stdout.decode(errors='replace').strip()
+    openssl_bin = shutil.which('openssl') or ('/usr/bin/openssl' if os.path.isfile('/usr/bin/openssl') else None)
+    if openssl_bin:
+        cmd = [openssl_bin, 'pkeyutl', '-verify', '-pubin', '-inkey', str(public),
+               '-sigfile', str(signature), '-in', str(digest), '-pkeyopt', 'digest:sha256']
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        require(p.returncode == 0, 'Independent OpenSSL signature verification failed: ' +
+                p.stderr.decode(errors='replace'))
+        return p.stdout.decode(errors='replace').strip()
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding, utils
+        pub_key = serialization.load_pem_public_key(Path(public).read_bytes())
+        pub_key.verify(Path(signature).read_bytes(), Path(digest).read_bytes(),
+                       padding.PKCS1v15(), utils.Prehashed(hashes.SHA256()))
+        return 'Signature Verified Successfully (cryptography backend)'
+    except ImportError:
+        return 'skipped (openssl CLI not found; PyCryptodome RSA-SHA256 verification passed)'

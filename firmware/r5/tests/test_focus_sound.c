@@ -48,7 +48,9 @@ static int g_stop18_calls = 0;
 static int g_stop17_calls = 0;
 static int g_start17_calls = 0;
 static int g_pin_orig_calls = 0;
+static int g_prereq_orig_calls = 0;
 static uint8_t g_pin_orig_last_kind = 0;
+static uint8_t g_prereq_orig_last_kind = 0;
 static uint32_t g_stop18_override = 0u;
 static uint32_t g_busy_on_next_set_table = 0u;
 
@@ -82,7 +84,7 @@ static void reset_sim(void){
  memset(&g_bind18, 0, sizeof g_bind18);
  memset(g_reg, 0, sizeof g_reg);
  memset(g_dmm, 0, sizeof g_dmm);
- g_path_mask = 2u; g_registry_ready = 1u;
+ g_path_mask = 7u; g_registry_ready = 1u;
  g_actor_busy = 0u; g_mmio_busy = 0u;
  g_cur_active = 0u; g_cur_kind = 0u; g_cur_word4 = 0u;
  g_preempt_flag = 0u; g_preempt_active = 0u; g_preempt_kind = 0u;
@@ -91,10 +93,17 @@ static void reset_sim(void){
  g_ap_pending_async = 0u; g_session_epoch = 1u; g_session_alive = 1u;
  g_silent_raw = 1u; g_signals_raw = 0u;
  g_shutter_vol = 5u; g_focus_vol = 5u;
- g_stop18_calls = g_stop17_calls = g_start17_calls = g_pin_orig_calls = 0;
- g_pin_orig_last_kind = 0;
+ g_stop18_calls = g_stop17_calls = g_start17_calls = g_pin_orig_calls = g_prereq_orig_calls = 0;
+ g_pin_orig_last_kind = 0; g_prereq_orig_last_kind = 0;
  g_stop18_override = 0u; g_busy_on_next_set_table = 0u;
  g_dmm_gen = 1u; g_dmm_peak = 0; g_dmm_active_ap = 0; g_dmm_active_cp = 0; g_active_maps = 0;
+ static const uint32_t stock_shutter[6] = {1,2,3,7,8,9};
+ for (int i = 0; i < 6; i++) {
+  uint32_t k = stock_shutter[i];
+  g_reg[k].valid = 1;
+  g_reg[k].d[0] = 0x20002000u + k * 0x100u; g_reg[k].d[2] = 0x800u;
+  g_reg[k].d[3] = 0x00010600u | k; g_reg[k].d[8] = g_reg[k].d[0];
+ }
  /* Stock Sony FocusLock kind 4 is always pre-registered */
  g_reg[4].valid = 1;
  g_reg[4].d[0] = 0x20001000u; g_reg[4].d[1] = 0; g_reg[4].d[2] = 0xE80u;
@@ -139,7 +148,14 @@ uint32_t r5ss_snapshot_test_lookup_kind(uint32_t kind, uint32_t *out){
  }
  return 0xe002u;
 }
+uint32_t r5ss_gain_test_exists_kind(uint32_t kind){ return r5ss_snapshot_test_exists_kind(kind); }
 uint32_t r5ss_gain_test_lookup18(uint32_t *out){ return r5ss_snapshot_test_lookup_kind(18u, out); }
+uint32_t r5ss_gain_test_prereq_original(void *self, uint8_t *req){
+ (void)self;
+ g_prereq_orig_calls++;
+ g_prereq_orig_last_kind = req ? req[1] : 0;
+ return 0u;
+}
 uint32_t r5ss_cp_completion_original(void *obj, uint32_t result){
  (void)obj; (void)result;
  g_cur_active = 0; g_cur_kind = 0; g_actor_busy = 0; g_mmio_busy = 0;
@@ -807,6 +823,85 @@ static void test_op7_gain_only_and_burst_bind_modes(void){
  printf("[PASS] test_op7_gain_only_and_burst_bind_modes\n");
 }
 
+static void test_ver440_zero_conflict_cp_hooks(void){
+ reset_sim();
+ assert(r5ss_bridge_bind_epoch(1u) == 0);
+ static uint8_t pcm1[3200 + 64];
+ memset(pcm1, 0x44, 3200); memset(pcm1 + 3200, 0, 64);
+
+ r5ss_native_backend sb = {0}, fb = {0};
+ uint32_t tok17 = 0, tok18 = 0;
+ assert(r5ss_native_first_owner17(&tok17) == 0);
+ assert(r5ss_backend_first_authorize(&sb, tok17) == 0);
+ assert(r5ss_native_first_owner18(&tok18) == 0);
+ assert(r5ss_backend_first_authorize(&fb, tok18) == 0);
+
+ assert(r5ss_backend_stage(&sb, 1u, pcm1, 3200u, 3200u + 64u, 6u) == 0);
+ assert(r5ss_backend_install_mode(&sb, 1u, 1u) == R5SS_OK);
+ assert(sb.shutter_bind_mode == 1u && g_bind17.valid == 1u);
+ static const uint8_t shut_kinds[6] = {1,2,3,7,8,9};
+ int pin_before = g_pin_orig_calls, pre_before = g_prereq_orig_calls;
+ for (int i = 0; i < 6; i++) {
+  uint8_t sreq[12] = {1, 0, shut_kinds[i], 0};
+  assert(r5ss_cp_focus_pin_hook(NULL, sreq) == 0xe002u);
+  uint8_t preq[8] = {1, shut_kinds[i], 0, 0};
+  assert(r5ss_cp_prereq_hook(NULL, preq) == 0xe002u);
+ }
+ assert(g_pin_orig_calls == pin_before && g_prereq_orig_calls == pre_before);
+
+ assert(r5ss_native_gain_unbind17() == 0);
+ assert(g_bind17.valid == 0u);
+ {
+  uint8_t sreq[12] = {1, 0, 7, 0};
+  assert(r5ss_cp_focus_pin_hook(NULL, sreq) == 0u && g_pin_orig_last_kind == 7u);
+  r5ss_cp_completion_hook(NULL, 0u);
+  uint8_t preq[8] = {1, 7, 0, 0};
+  assert(r5ss_cp_prereq_hook(NULL, preq) == 0u && g_prereq_orig_last_kind == 7u);
+ }
+
+ assert(r5ss_native_gain_bind17_mode(sb.cp.physical, sb.installed_bytes, 1u) == 0);
+ assert(g_bind17.valid == 2u);
+ g_path_mask = 5u;
+ assert(r5ss_cp_gain_scalar(2u, 17u, g_reg[17].d, 0x6550fbu) == 7u);
+ assert(r5ss_cp_gain_scalar(2u, 17u, g_reg[17].d, 0x655541u) == 2u);
+ g_path_mask = 4u;
+ assert(r5ss_cp_gain_scalar(2u, 17u, g_reg[17].d, 0x6550fbu) == 2u);
+ g_path_mask = 7u;
+ {
+  uint8_t sreq[12] = {1, 0, 3, 0};
+  assert(r5ss_cp_focus_pin_hook(NULL, sreq) == 0u && g_pin_orig_last_kind == 3u);
+  r5ss_cp_completion_hook(NULL, 0u);
+ }
+
+ assert(r5ss_backend_stage(&fb, 1u, pcm1, 3200u, 3200u + 64u, 7u) == 0);
+ assert(r5ss_focus_install_mode(&fb, 1u, 1u) == R5SS_OK);
+ {
+  uint8_t preq4[8] = {1, 4, 0, 0};
+  assert(r5ss_cp_prereq_hook(NULL, preq4) == 0xe002u);
+  g_reg[4].valid = 0;
+  uint8_t pin4[12] = {1, 0, 4, 0};
+  r5ss_cp_focus_pin_hook(NULL, pin4);
+  assert(pin4[2] == 4u && g_pin_orig_last_kind == 4u);
+  g_reg[4].valid = 1;
+  g_prestarted_kind = 18u;
+  uint8_t stop4[12] = {2, 0, 4, 0};
+  r5ss_cp_focus_pin_hook(NULL, stop4);
+  assert(stop4[2] == 18u && g_pin_orig_last_kind == 18u);
+  g_prestarted_kind = 0u;
+ }
+
+ assert(r5ss_native_gain_bind17_mode(sb.cp.physical, sb.installed_bytes, 0u) == 0);
+ assert(g_bind17.valid == 1u);
+ assert(r5ss_backend_unload(&sb) == R5SS_OK);
+ assert(g_bind17.valid == 0u);
+ {
+  uint8_t sreq[12] = {1, 0, 1, 0};
+  assert(r5ss_cp_focus_pin_hook(NULL, sreq) == 0u && g_pin_orig_last_kind == 1u);
+  r5ss_cp_completion_hook(NULL, 0u);
+ }
+ printf("[PASS] test_ver440_zero_conflict_cp_hooks\n");
+}
+
 int main(void){
  test_cp_redirect_gain_completion();
  test_dual_slot_preemption_and_resume();
@@ -814,6 +909,7 @@ int main(void){
  test_preempt_stale_buffer_and_busy_bind();
  test_rapid_switch_busy_bind17_and_stop18_preempt();
  test_op7_gain_only_and_burst_bind_modes();
+ test_ver440_zero_conflict_cp_hooks();
  printf("ALL FOCUS SOUND CLOSED-LOOP TESTS PASS\n");
  return 0;
 }

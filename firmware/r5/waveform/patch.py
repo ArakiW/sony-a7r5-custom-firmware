@@ -20,6 +20,7 @@ STOCK_AP = '41bd8f4cda1f44c7038912837737e1ce6a650065f2108061ada30e5c7f9ce7c7'
 STOCK_CP = '3269bf62426339791fcfbe8529698cd4accbe6c3d2ea61cd7c368a90ab7ee7c8'
 
 AP_RX = 0x08f20000
+AP_RX_LIMIT = 0x4000  # 16 KiB budget before af_overlay AP_AUTO_SENDER_VA (0x08f24000)
 AP_RW = 0x08f30000
 AP_PAGE_ALIGN = 0x10000
 
@@ -63,6 +64,12 @@ CP_LENSWB_VENEER_VA = 0x00bef200
 CP_LENSWB_HOOK_VA = 0x00a569bc
 CP_LENSWB_HOOK_PREIMAGE = '2080b0bd'
 CP_DCAL_HOOKS = (
+    (0x0052fb70, 0x00bef198, 'dcal_cp_cabc_en_hook', '76f289f1'),
+    (0x0052fb7a, 0x00bef1a0, 'dcal_cp_cabc_mode_hook', '76f2f5f1'),
+    (0x0052fb82, 0x00bef1a8, 'dcal_cp_cabc_p4_hook', '76f2d4f1'),
+    (0x00ba0bb0, 0x00bef1b0, 'dcal_cp_cabc_sub_en_hook', '05f074f9'),
+    (0x00ba0bd4, 0x00bef1b8, 'dcal_cp_cabc_sub6_hook', '05f06df9'),
+    (0x005312e2, 0x00bef1c0, 'dcal_cp_ycc2rgb_hook', '74f241f3'),
     (0x00530846, 0x00bef1c8, 'dcal_cp_chroma4q_hook', '74f2a1f7'),
     (0x00530432, 0x00bef1d0, 'dcal_cp_enh_en_hook', '75f261f2'),
     (0x0053043a, 0x00bef1d8, 'dcal_cp_enh8_hook', '75f268f2'),
@@ -70,26 +77,28 @@ CP_DCAL_HOOKS = (
     (0x005303fc, 0x00bef1e8, 'dcal_cp_mtx2_hook', '75f2bdf6'),
     (0x0053040c, 0x00bef1f0, 'dcal_cp_gamma_hook', '75f235f7'),
 )
-# 4.25 Burst / BitDepth + Native 17^3 VFX MLUT CP veneer hooks (100% stock video/VDF/IMX451E)
+# 4.25 Burst / BitDepth + Native 17^3 VFX MLUT + S1 Hi-Res LV + Smart E-Shutter CP veneer hooks
+# Relocated to 0x00befdc0..0x00befe18 (11 x 8B) to stay completely disjoint from upstream DCL3 v3
+# (0x00bef198..0x00bef1f8) and af_port cp_auto_trampoline (0x00befe9c..0x00beffe8).
 # Tuple: (hook_va, veneer_va, symbol_name, link_bool, preimage_hex, from_og_bool)
 CP_V418_VENEER_HOOKS = (
     # Burst & RAW Bit-Depth + Ver. 4.27 S1 Hi-Res LiveView + Ver. 4.30 Smart 12b/14b E-Shutter (RX2)
-    (0x00b05850, 0x00bef168, 'r5_burst_bitdepth_hook', False, '012822d1', True),
-    (0x00ae9890, 0x00bef170, 'r5_burst_interval_hook', True, '9af50cf3', True),
-    (0x004a0876, 0x00bef1a0, 'r5_s1_hires_lv_hook', True, '56f2faf5', True),
+    (0x00b05850, 0x00befdc0, 'r5_burst_bitdepth_hook', False, '012822d1', True),
+    (0x00ae9890, 0x00befdc8, 'r5_burst_interval_hook', True, '9af50cf3', True),
+    (0x004a0876, 0x00befdd0, 'r5_s1_hires_lv_hook', True, '56f2faf5', True),
     # Ver. 4.31 Smart E-Shutter ceiling (1/16000 in 14b/Auto, 1/25600 in Force 12b; Mech/EFCS locked <= 1/8000)
-    (0x00309cdc, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4f055', True),
-    (0x008503bc, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4e855', True),
-    (0x008508b2, 0x00bef1a8, 'r5_eshut_tvmax_r5_hook', True, '4ff4e855', True),
-    (0x0088837a, 0x00bef1b0, 'r5_eshut_max_tv', False, '44f68070', True),
-    (0x008883ac, 0x00bef1b0, 'r5_eshut_max_tv', False, '44f68070', True),
-    (0x0031918a, 0x00bef1b8, 'r5_eshut_tvmax_r6_hook', True, '44f68070', True),
-    # Native 17^3 VFX MLUT (RX1)
-    (0x00657074, 0x00bef178, 'r5_mlut_boot_bridge', True, 'c8f6dcfe', False),
-    (0x00b4374e, 0x00bef180, 'r5_mlut_task_bridge', True, 'c9f539f4', False),
-    (0x00b73866, 0x00bef188, 'r5_mlut_frame_bridge', True, 'fef7ecfd', False),
-    (0x00b764f2, 0x00bef190, 'r5_mlut_preserve_bridge', True, 'faf7c0fd', False),
-    (0x00b764fc, 0x00bef198, 'r5_mlut_preserve_sub_bridge', True, 'fbf79afd', False),
+    (0x00309cdc, 0x00befdd8, 'r5_eshut_tvmax_r5_hook', True, '4ff4f055', True),
+    (0x008503bc, 0x00befdd8, 'r5_eshut_tvmax_r5_hook', True, '4ff4e855', True),
+    (0x008508b2, 0x00befdd8, 'r5_eshut_tvmax_r5_hook', True, '4ff4e855', True),
+    (0x0088837a, 0x00befde0, 'r5_eshut_max_tv', False, '44f68070', True),
+    (0x008883ac, 0x00befde0, 'r5_eshut_max_tv', False, '44f68070', True),
+    (0x0031918a, 0x00befde8, 'r5_eshut_tvmax_r6_hook', True, '44f68070', True),
+    # Native 17^3 VFX MLUT (RX2)
+    (0x00657074, 0x00befdf0, 'r5_mlut_boot_bridge', True, 'c8f6dcfe', True),
+    (0x00b4374e, 0x00befdf8, 'r5_mlut_task_bridge', True, 'c9f539f4', True),
+    (0x00b73866, 0x00befe00, 'r5_mlut_frame_bridge', True, 'fef7ecfd', True),
+    (0x00b764f2, 0x00befe08, 'r5_mlut_preserve_bridge', True, 'faf7c0fd', True),
+    (0x00b764fc, 0x00befe10, 'r5_mlut_preserve_sub_bridge', True, 'fbf79afd', True),
 )
 # 5 stubbed ddl_VfxSetMlut* functions (38B each): in-place ldr.w pc (with 2B nop where addr%4==2)
 CP_MLUT_INPLACE_STUBS = (
@@ -100,29 +109,20 @@ CP_MLUT_INPLACE_STUBS = (
     (0x00b730fc, 'r5_mlut_off', '80b56f4684b00368'),
 )
 # Ver. 4.28..4.31 in-place CP unlocks:
-#  1) Third-party E-mount lens model-ID filter bypass (4B at cp_Mount_IsModelIdFiltered 0x00a6bce2):
-#     disables all 12 model_id>=0xC000 protocol/info/cmd-mask filters while still honoring lens advertised bitmap.
-#  2) Smart Electronic-Shutter-only ceiling (1/16000 s in Auto/14b, 1/25600 s [0x1EAA] in Force 12b via r5_eshut_max_tv):
-#     Works with real A7R V factory NAND where [0x01964f80+4] == 0x0000 (leaving [0x01964f80+4]=0 intact so A1-only
-#     shutter/curtain paths stay stock). Enables [ctx+0xd2e]=1 strictly when ShutterType==Electronic(2) or SilentMode==On(1),
-#     while Mechanical(1)/EFCS/Auto(0) remain 100% hard-locked <= 0x1D00 (1/8000 s).
+#  1) Third-party E-mount lens model-ID filter bypass (4B at cp_Mount_IsModelIdFiltered 0x00a6bce2)
+#  2) Smart Electronic-Shutter-only ceiling (1/16000 s in Auto/14b, 1/25600 s [0x1EAA] in Force 12b)
 CP_V428_INPLACE_PATCHES = (
-    # (va, before_hex, after_hex, tag)
     (0x00a6bce2, '4ef2b150', '00207047', 'lens_unfiltered_is_model_id_filtered'),
-    # Gates A..D: bypass real A7R V factory [0x01964f80+4]==0x0000 lockouts strictly for Elec/Silent shutter
     (0x00888c62, '44f68070c0f29610808880b3d5f8bc0418b102282bd1',
                  'd5f8bc04022806d0d5f8b404012802d02de000bf00bf', 'eshut_gate_a_is_eshut_active'),
     (0x00309c90, '18bfa88818bf0028', '00bf00bf00bf00bf', 'eshut_gate_b_master_skip_zero4'),
     (0x003069c8, '44f68071c0f29611898839b1', '99f82e1d002909d016e000bf', 'eshut_gate_c_array_clamp'),
     (0x00307160, '44f68070c0f29610808890b11a98', '1a9890f82e0d002813d000f0ccb8', 'eshut_gate_d_max_clamp'),
-    # Site 1 branches fall into 0x00309cdc (bl r5_eshut_tvmax_r5_hook); Site 3b trailing nops after bl
     (0x00309cd4, '0cd0', '00bf', 'eshut_master_tvmax_1a'),
     (0x00309cda, '09d1', '00bf', 'eshut_master_tvmax_1b'),
     (0x0031918e, 'c0f296108688', '00bf00bf00bf', 'eshut_tvmax_fallback_nops'),
-    # Sites 4 & 5: convert `it ne` -> `beq +6` before 4B `bl r5_eshut_tvmax_r5_hook` (0x008503bc / 0x008508b2)
     (0x008503ba, '18bf', '01d0', 'eshut_prog_line_1_beq'),
     (0x008508b0, '18bf', '01d0', 'eshut_prog_line_2_beq'),
-    # Sites 6 & 7: self-clamping P-mode knees clamp(0x1F00, TvMin, TvMax) — preserves 0x1D00 Mech, 0x1E00 14b, 0x1EAA 12b
     (0x00850dca, 'b6f5e85f', 'b6f5f85f', 'eshut_p_knee_1a'),
     (0x00850dd0, 'b0f5e85f', 'b0f5f85f', 'eshut_p_knee_1b'),
     (0x00850dd8, '4ff4e856', '4ff4f856', 'eshut_p_knee_1c'),
@@ -132,8 +132,8 @@ CP_V428_INPLACE_PATCHES = (
 )
 
 AP_SOURCES = ('wfm2_ap_hooks.S', 'wfm2_ap.c')
-CP_SOURCES = ('wfm2_cp_hooks.S', 'wfm2_cp.c', 'r5_vfx_mlut_hooks.S', 'r5_vfx_mlut.c')
-CP_OG_SOURCES = ('r5_opengate_cp_hooks.S', 'r5_opengate_cp.c')
+CP_SOURCES = ('wfm2_cp_hooks.S', 'wfm2_cp.c')
+CP_OG_SOURCES = ('r5_opengate_cp_hooks.S', 'r5_opengate_cp.c', 'r5_vfx_mlut_hooks.S', 'r5_vfx_mlut.c')
 CP_FILES = (*CP_SOURCES, *CP_OG_SOURCES, 'wfm2_cp_late_loader.S')
 
 NATIVE_AP = {
@@ -206,8 +206,7 @@ AP_MENU_STRID_PATCHES = (
     (0x0586da28, 0x0587da28, 'desc_0446_mode_flags_hi', '00000100', '00000000'),
     # 4.17：为 0x0443（波形图显示）绑定专属 70x60 波形示波器 Fn 图标 (0x02001e77)
     (0x05839858, 0x05849858, 'desc_0443_fn_icon', 'ffffffff', '771e0002'),
-    # 4.16：将 0x0443（波形图显示）的 Fn 弹出屏 (+0x24) 由 0x4cf（缺省回落至 Layer-1 主菜单子屏 0x2ed）
-    # 改为索尼原生 Fn Layer-0 弹出列表 0x0d4（scr7036_0009），消除从 SCREEN_FN 点击触发层冲突重启
+    # 4.16：将 0x0443（波形图显示）的 Fn 弹出屏 (+0x24) 由 0x4cf 改为 0x0d4（scr7036_0009）
     (0x0583981c, 0x0584981c, 'desc_0443_fn_screen', 'cf040000', 'd4000000'),
 )
 
@@ -317,9 +316,15 @@ def _find_rela_offset(elf, target_va, expected_addend):
 
 
 def _source_fingerprints(names):
-    files = [Path(__file__), SOURCE_DIR / 'wfm2_protocol.h', *(SOURCE_DIR / n for n in names)]
+    files = [
+        Path(__file__),
+        SOURCE_DIR / 'wfm2_protocol.h',
+        HERE.parent / 'common' / 'r5_dcal_proto.h',
+        HERE.parent / 'common' / 'r5_vidbst_proto.h',
+        *(SOURCE_DIR / n for n in names),
+    ]
     return {
-        path.relative_to(HERE).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        path.relative_to(HERE.parent).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in files
     }
 
@@ -352,6 +357,7 @@ def compile_ap(output, code_address, rw_address=AP_RW, *, prev_set_string=AP_TEX
             '-Wextra',
             '-Werror',
             '-I', str(SOURCE_DIR),
+            '-I', str(HERE.parent / 'common'),
             '-c', str(src),
             '-o', str(obj),
         ]
@@ -381,8 +387,8 @@ def compile_ap(output, code_address, rw_address=AP_RW, *, prev_set_string=AP_TEX
         raise ValueError('波形图 V2 AP 不允许包含已初始化可写数据节')
     if bss_bytes == 0 or bss_bytes > AP_PAGE_ALIGN:
         raise ValueError(f'波形图 V2 AP BSS 大小异常：{bss_bytes}')
-    if len(rxdata) > AP_PAGE_ALIGN:
-        raise ValueError(f'波形图 V2 AP 代码超出 64 KiB RX 段预算：{len(rxdata)}')
+    if len(rxdata) > AP_RX_LIMIT:
+        raise ValueError(f'波形图 V2 AP 代码超出 16 KiB RX 段预算（0x8f20000..0x8f24000）：{len(rxdata)}')
     symbols = {k: v for k, v in all_syms.items() if k not in bindings}
     missing = [name for name in AP_REQUIRED_SYMBOLS if name not in symbols]
     if missing:
@@ -777,11 +783,17 @@ def compile_cp(output, code_address=CP_RX_START, *, sources=CP_SOURCES, bindings
     return bytes(code), symbols, commands
 
 
-def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
+def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None, features=None):
     if hashlib.sha256(stock).hexdigest() != STOCK_CP or len(current) != len(stock):
         raise ValueError('波形图 V2 CP 需要精确 Sony 4.00 原厂 cpapp-b.bin 及等长当前组件')
     if not veneers or len(veneers) != len(CP_HOOKS):
         raise ValueError('波形图 V2 CP 需要 5 个常驻区长跳转跳板地址')
+    en = features['enabled'] if features else None
+    drv = features['derived'] if features else None
+    def has(fid):
+        return True if en is None else bool(en.get(fid, False))
+    def has_drv(key):
+        return True if drv is None else bool(drv.get(key, False))
     fingerprints = _source_fingerprints(CP_FILES)
     for start, end, label in (
             (CP_SOURCE, CP_SOURCE + CP_TOTAL_PAYLOAD_BYTES, '文件载荷(12 KiB RX1+RX2)'),
@@ -789,11 +801,8 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
             (CP_EARLY_STACK_LO, CP_EARLY_STACK_HI, 'CP 早期启动栈保护区'),
             (CP_ASPECT_DESC_VA, CP_ASPECT_DESC_VA + 8, '裁切状态只读描述符槽'),
             (CP_LENSWB_VENEER_VA, CP_LENSWB_VENEER_VA + 8, '镜头白平衡跳板槽'),
-            (0x00bef168, 0x00bef1c8, '4.18 Burst/MLUT/OG 跳板槽 A'),
-            (0x00bef1c8, 0x00bef1f8, '屏幕校色 VPH 跳板槽'),
-            (0x00bef208, 0x00bef218, '4.18 OpenGate 跳板槽 B'),
-            (0x00bef4ac, 0x00bef4c4, '4.18 OpenGate 跳板槽 C'),
-            (0x00befdc0, 0x00befde8, '4.21 2.35:1/OpenGate 跳板槽 D')):
+            (0x00bef198, 0x00bef1f8, '屏幕校色 DCL3 VPH 跳板槽'),
+            (0x00befdc0, 0x00befe18, '4.18 Burst/MLUT/E-Shutter 跳板槽')):
         if current[start - CP_BASE:end - CP_BASE] != bytes(end - start):
             raise ValueError(f'波形图 V2 CP {label}已被占用：{start:#x}..{end:#x}')
 
@@ -818,7 +827,7 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         if current[pva - CP_BASE:pva - CP_BASE + len(raw_b)] != raw_b:
             raise ValueError(f'4.28 CP 原地补丁前像不符 ({ptag})：{pva:#x}')
 
-    # Compile RX2 (Dynamic Open Gate CP) first so RX1 (wfm2_cp) can bind directly to r5_og_cp_set
+    # Compile RX2 (Dynamic Open Gate / Burst / E-Shutter CP) first so RX1 (wfm2_cp) can bind to r5_vidb_cp_set
     og_code, og_symbols, og_commands = compile_cp(
         Path(assembly) / 'og', CP_OG_RX_START,
         sources=CP_OG_SOURCES, bindings={},
@@ -884,6 +893,12 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         put(CP_ASPECT_DESC_VA, bytes(8), struct.pack('<II', desc_magic, desc_base))
 
     for (address, name, link, before), veneer_va in zip(CP_HOOKS, veneers):
+        if name == 'wfm2_cp_opd_publish_hook' and not has_drv('cp_opd_hook'):
+            continue
+        if name == 'wfm2_cp_orient_rx_hook' and not has_drv('cp_orient_ipc'):
+            continue
+        if name in ('wfm2_cp_vsync_arm_hook', 'wfm2_cp_vdf_div_hook', 'wfm2_cp_notify_hook') and not has('waveform_v2'):
+            continue
         clean_veneer = veneer_va & ~1
         target_thumb = symbols[name] | 1
         # Fill veneer's .word 0 target slot (clean_veneer + 4)
@@ -891,18 +906,26 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         # Branch from native hook site to veneer in 0x01195080..0x01197000
         put(address, bytes.fromhex(before), thumb_branch(address, clean_veneer | 1, link))
     # 4.79 Lens WB transmittance hook at 0x00a569bc via 8B veneer at 0x00bef200
-    lenswb_target = symbols['wfm2_cp_lenswb_hook'] | 1
-    put(CP_LENSWB_VENEER_VA, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', lenswb_target))
-    put(CP_LENSWB_HOOK_VA, bytes.fromhex(CP_LENSWB_HOOK_PREIMAGE),
-        thumb_branch(CP_LENSWB_HOOK_VA, CP_LENSWB_VENEER_VA | 1, link=False))
-    # 4.82 LCD Display Calibration VPH P1 hooks via 6x 8B veneers at 0x00bef1c8..0x00bef1f8
-    for dcal_va, veneer_va, sym_name, before in CP_DCAL_HOOKS:
-        target_thumb = symbols[sym_name] | 1
-        put(veneer_va, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb))
-        put(dcal_va, bytes.fromhex(before), thumb_branch(dcal_va, veneer_va | 1, link=True))
-    # 4.18..4.30 Burst/BitDepth + VFX MLUT + S1 Hi-Res LV + Smart E-Shutter veneer hooks (supports shared veneers)
+    if has('lens_wb_cal'):
+        lenswb_target = symbols['wfm2_cp_lenswb_hook'] | 1
+        put(CP_LENSWB_VENEER_VA, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', lenswb_target))
+        put(CP_LENSWB_HOOK_VA, bytes.fromhex(CP_LENSWB_HOOK_PREIMAGE),
+            thumb_branch(CP_LENSWB_HOOK_VA, CP_LENSWB_VENEER_VA | 1, link=False))
+    # DCL3 LCD Display Calibration VPH P1 hooks via 12x 8B veneers at 0x00bef198..0x00bef1f8
+    if has('dcal_lcd'):
+        for dcal_va, veneer_va, sym_name, before in CP_DCAL_HOOKS:
+            target_thumb = symbols[sym_name] | 1
+            put(veneer_va, bytes(8), bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb))
+            put(dcal_va, bytes.fromhex(before), thumb_branch(dcal_va, veneer_va | 1, link=True))
+    # 4.18..4.31 Burst/BitDepth + VFX MLUT + S1 Hi-Res LV + Smart E-Shutter veneer hooks (0x00befdc0..0x00befe18)
     written_veneers = {}
     for hook_va, veneer_va, sym_name, link, before, from_og in CP_V418_VENEER_HOOKS:
+        if sym_name == 'r5_s1_hires_lv_hook' and not has('s1_hires_hd60'):
+            continue
+        if (sym_name.startswith('r5_burst_') or sym_name.startswith('r5_eshut_')) and not has('eshutter_burst_raw'):
+            continue
+        if sym_name.startswith('r5_mlut_') and not has('cinema_mlut'):
+            continue
         sym_tbl = og_symbols if from_og else symbols
         target_thumb = sym_tbl[sym_name] | 1
         if veneer_va in written_veneers:
@@ -913,14 +936,19 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
             written_veneers[veneer_va] = target_thumb
         put(hook_va, bytes.fromhex(before), thumb_branch(hook_va, veneer_va | 1, link=link))
     # 4.18 Native 17^3 VFX MLUT: 5 in-place ddl_VfxSetMlut* trampolines (align ldr.w pc to 4B!)
-    for stub_va, sym_name, before in CP_MLUT_INPLACE_STUBS:
-        target_thumb = symbols[sym_name] | 1
-        tramp = (bytes.fromhex('00bf') if (stub_va & 2) else b'') + bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb)
-        raw_b = bytes.fromhex(before)
-        assert len(tramp) == len(raw_b), f'MLUT stub tramp len mismatch @ {stub_va:#x}'
-        put(stub_va, raw_b, tramp)
-    # 4.28 Third-party E-mount lens unfiltered (4B) & Electronic-Shutter-only 1/16000 s (0x1E00)
-    for pva, before, after, _ptag in CP_V428_INPLACE_PATCHES:
+    if has('cinema_mlut'):
+        for stub_va, sym_name, before in CP_MLUT_INPLACE_STUBS:
+            target_thumb = og_symbols[sym_name] | 1
+            tramp = (bytes.fromhex('00bf') if (stub_va & 2) else b'') + bytes.fromhex('dff800f0') + struct.pack('<I', target_thumb)
+            raw_b = bytes.fromhex(before)
+            assert len(tramp) == len(raw_b), f'MLUT stub tramp len mismatch @ {stub_va:#x}'
+            put(stub_va, raw_b, tramp)
+    # 4.28..4.31 Third-party E-mount lens unfiltered (4B) & Smart Electronic-Shutter-only ceiling
+    for pva, before, after, ptag in CP_V428_INPLACE_PATCHES:
+        if ptag == 'lens_unfiltered_is_model_id_filtered' and not has('third_party_lens_unlock'):
+            continue
+        if ptag.startswith('eshut_') and not has('eshutter_burst_raw'):
+            continue
         put(pva, bytes.fromhex(before), bytes.fromhex(after))
 
     reverse = bytearray(candidate)
@@ -940,7 +968,7 @@ def patch_cp(current, stock, assembly, *, aspect_desc=None, veneers=None):
         raise ValueError('波形图 V2 CP 构建期间源码发生变更')
 
     return bytes(candidate), {
-        'operation': 'waveform_display_v2_cp_418',
+        'operation': 'waveform_display_v2_cp_485',
         'implementation_status': 'OFFLINE_VERIFIED_DEVICE_UNTESTED',
         'camera_io': False,
         'source_sha256': hashlib.sha256(current).hexdigest(),

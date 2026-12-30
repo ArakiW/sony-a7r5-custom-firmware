@@ -57,6 +57,10 @@ def main():
         ('ap-dcal', [HERE / 'tests/dcal.c', HERE / 'ap/r5_dcal.c'], ['-DR5_DCAL_HOST_TEST', '-I', str(HERE / 'ap')]),
         ('ap-fn-pages', [HERE / 'tests/fn_pages.c', HERE / 'ap/r5_fn_pages.c'], ['-DR5_FN_HOST_TEST', '-I', str(HERE / 'ap')]),
         ('ap-vidbst', [HERE / 'tests/vidbst.c', HERE / 'ap/r5_video_burst.c'], ['-DR5_VIDBST_HOST_TEST', '-I', str(HERE / 'ap')]),
+        ('ap-fs-safety', [HERE / 'tests/test_fs_safety.c', HERE / 'ap/r5_uhdr_runtime.c',
+                          HERE / 'ap/r5_pro_tools.c', HERE / 'ap/r5_stack_runtime.c'],
+         ['-DR5_UHDR_HOST_TEST', '-DR5_PRO_HOST_TEST', '-DR5_STACK_HOST_TEST', '-DR5_STACK_SIM_TEST',
+          '-I', str(HERE / 'ap'), '-I', str(HERE / 'ap/shared')]),
     ):
         cp_cmd = ['clang', '-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-pthread',
             '-Wall', '-Wextra', '-Werror', *extra_flags, '-I', str(HERE / 'common'),
@@ -70,7 +74,7 @@ def main():
     report = dict(passed=True, scope='HOST_SOURCE_FIXTURES', camera_arm_code_executed=False,
         camera_io=False, device_acceptance_tested=False, compile_command=command,
         runtime_modes=modes, file_checks=file_report,
-        cp_host_checks=['cp-generation', 'cp-submit', 'ap-lenswb', 'ap-dcal', 'ap-fn-pages', 'ap-vidbst'],
+        cp_host_checks=['cp-generation', 'cp-submit', 'ap-lenswb', 'ap-dcal', 'ap-fn-pages', 'ap-vidbst', 'ap-fs-safety'],
         retired_filter_identifier_audit=dict(passed=True, pattern=retired, files=audited,
             boundary='Exact known retired filter identifiers in production AP/CP source only; not a general semantic equivalence proof'),
         source_sha256={str(path.relative_to(HERE)):sha(path) for path in sources + [HERE / 'ap/tests/file.py', HERE / 'ap/r5_filter_file.c', HERE / 'tests/generation.c', HERE / 'tests/submit.c']})

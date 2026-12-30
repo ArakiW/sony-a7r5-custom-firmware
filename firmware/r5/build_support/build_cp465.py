@@ -17,11 +17,12 @@ import zlib
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent
-sys.path.insert(0, str(HERE / 'lib'))
+sys.path[:0] = [str(HERE / 'lib'), str(PROJECT)]
 from thumb_link import link
 from thumb_ops import bw
 from arm_ops import trampoline, branch, mov16
 from stock_inputs import apply_recipe, recipe, save, sha
+from features import load_features_file
 
 BASE = 0x108000
 RX = 0x1195080
@@ -30,7 +31,7 @@ SOUND = 0x1a3a000
 FL3_GAMMA_SLOT6_OFFSET = 0xdc0
 FL3_GAMMA_SLOT6_VA = SOUND + FL3_GAMMA_SLOT6_OFFSET  # 0x1a3adc0 (576 B, 64-byte aligned in SOUND RX tail)
 FL3_GAMMA_SLOT6_SHA256 = '993c84866851289a0a822ca7b5fb728ec72555d8cd1de04a6c6f4648895fe967'
-# Intact 576-byte FL3 Profile 48 slot [6] Gamma table (Hearts-Ace 4.83 fix),
+# Intact 576-byte FL3 Profile 48 slot [6] Gamma table extracted from 4.76 (9f12ff4, 0x00befdc0..0x00bf0000),
 # relocated out of 0x00befdc0 so af_port cp_auto_trampoline (0x00befe9c..0x00beffe8) cannot overwrite pts[55..128].
 FL3_GAMMA_SLOT6 = bytes.fromhex(
     '0000000002050000040a0000050f000007140000091900000b1e00000d2300000f280000102d00001232000014370000'
@@ -62,7 +63,9 @@ def bl(at, target):
     return bytes(code)
 
 
-def build(stock_cp, out):
+def build(stock_cp, out, features_path=None):
+    feat = load_features_file(features_path)
+    en = feat['enabled']
     out = Path(out).resolve()
     if out.exists():
         raise ValueError('CP output must be a new directory')
@@ -121,6 +124,7 @@ def build(stock_cp, out):
         native_gain_cont=0x1998bf, native_raw_exif=0xade83d)
     provisional = dict(r5ss_cp_extended_consume=SOUND | 1, r5ss_cp_completion_hook=SOUND | 1,
         r5ss_cp_gain_hook=SOUND | 1, r5ss_cp_focus_pin_hook=SOUND | 1,
+        r5ss_cp_prereq_hook=SOUND | 1,
         r5ss_guard_expected_crc_inverse=0xdeadbeef, **native_externals)
     # Honor the ELF section alignments in the resident region. The frozen
     # optional modules retain the original layout and identities.
@@ -129,9 +133,11 @@ def build(stock_cp, out):
     sound_sources = [AUX / name for name in ('r5_sound_receive.c', 'r5_sound_snapshot.c', 'r5_sound_completion.c',
         'r5_sound_completion_hooks.S', 'r5_sound_completion_state.c', 'r5_sound_gain.c', 'r5_sound_gain_hooks.S')]
     sound_objects = compile_sources(sound_sources, out / 'sound-objects',
-        ['-DR5SS_FILTER_CONSUME_ADDRESS=' + hex(initial_symbols['r5_cp_stage413_consume']) + 'u'])
+        ('-DR5SS_FILTER_CONSUME_ADDRESS=' + hex(initial_symbols['r5_cp_stage413_consume']) + 'u',
+         '-mllvm', '-enable-merge-functions', '-mllvm', '-enable-machine-outliner=always'))
     sound_code, sound_symbols = link(sound_objects, base=SOUND, read_only=True)
-    assert sound_symbols['r5ss_cp_extended_consume'] == SOUND | 1 and len(sound_code) <= 4096, len(sound_code)
+    assert sound_symbols['r5ss_cp_extended_consume'] == SOUND | 1 and 0 < len(sound_code) <= FL3_GAMMA_SLOT6_OFFSET, \
+        f'sound_code size out of range: {len(sound_code)} > {FL3_GAMMA_SLOT6_OFFSET}'
     stub = (sound_symbols['r5ss_cp_completion_original'] & ~1) - SOUND
     assert sound_code[stub + 4:stub + 8] == bytes.fromhex('dff800f0')
     assert struct.unpack_from('<I', sound_code, stub + 8)[0] == 0x6549e1
@@ -148,6 +154,7 @@ def build(stock_cp, out):
         r5ss_cp_completion_hook=sound_symbols['r5ss_cp_completion_hook'],
         r5ss_cp_gain_hook=sound_symbols['r5ss_cp_gain_hook'],
         r5ss_cp_focus_pin_hook=sound_symbols['r5ss_cp_focus_pin_hook'],
+        r5ss_cp_prereq_hook=sound_symbols['r5ss_cp_prereq_hook'],
         r5ss_guard_expected_crc_inverse=(~crc) & 0xffffffff, **native_externals)
     audit = {}
     code, symbols = link(filter_objects + guard_objects, base=RX, externals=externals,
@@ -232,17 +239,20 @@ def build(stock_cp, out):
     patch(0x1083ec, mov16(1, 0x3fff), 'Preserve native L1/L2 identity placement', mov16(1, 0x4fff))
     patch(RX, code, 'New on-demand filter and resident guards', bytes(len(code)))
     patch(SOUND_SOURCE, optional_code, 'Immutable sound and aspect copy source', bytes(len(optional_code)))
-    patch(0x6549dc, bw(0x6549dc, symbols['r5ss_cp_guard_cleanup'] & ~1), 'Sound cleanup guard', bytes.fromhex('f0b503af'))
-    patch(0x65539e, bl(0x65539e, symbols['r5ss_cp_guard_pin']), 'Focus PIN kind4->18 guard', bytes.fromhex('43f755f6'))
-    patch(0x1998b8, bw(0x1998b8, symbols['r5ss_cp_guard_gain'] & ~1) + bytes.fromhex('00bf'), 'Owned sound gain guard', bytes.fromhex('28798df80400'))
-    for lens_va, lens_before in (
-        (0x3f4db0, '76f297f7'),
-        (0x3f3fec, '77f279f6'),
-        (0x3f47b6, '77f294f2'),
-        (0xa64db4, '06f095ff'),
-        (0xa64f48, '06f0cbfe'),
-    ):
-        patch(lens_va, bl(lens_va, symbols['cp_lens_af_stub']), 'A-mount LA-EA5 AF hook', bytes.fromhex(lens_before))
+    if en['custom_audio_4ch']:
+        patch(0x6549dc, bw(0x6549dc, symbols['r5ss_cp_guard_cleanup'] & ~1), 'Sound cleanup guard', bytes.fromhex('f0b503af'))
+        patch(0x655312, bl(0x655312, symbols['r5ss_cp_guard_prereq']), 'SysndPreRequest shutter/focus guard', bytes.fromhex('00f000fc'))
+        patch(0x65539e, bl(0x65539e, symbols['r5ss_cp_guard_pin']), 'PIN shutter suppress & kind4->18 guard', bytes.fromhex('43f755f6'))
+        patch(0x1998b8, bw(0x1998b8, symbols['r5ss_cp_guard_gain'] & ~1) + bytes.fromhex('00bf'), 'Owned sound gain guard', bytes.fromhex('28798df80400'))
+    if en['ai_auto_af']:
+        for lens_va, lens_before in (
+            (0x3f4db0, '76f297f7'),
+            (0x3f3fec, '77f279f6'),
+            (0x3f47b6, '77f294f2'),
+            (0xa64db4, '06f095ff'),
+            (0xa64f48, '06f0cbfe'),
+        ):
+            patch(lens_va, bl(lens_va, symbols['cp_lens_af_stub']), 'A-mount LA-EA5 AF hook', bytes.fromhex(lens_before))
     for name, row in aspect_meta['hooks'].items():
         if name in ('freeze', 'capture', 'pool_reset'):
             continue  # ownership wrappers call the preserved aspect targets
@@ -271,7 +281,7 @@ def build(stock_cp, out):
     assert struct.unpack_from('<I', candidate, 0x00befdbc - BASE)[0] == 2, \
         'FL3 Profile 48 slots [0..5] +0x23c trailer at 0x00befdbc must stay 2'
     assert candidate[0x00befdc0 - BASE:0x00bf0000 - BASE] == bytes(0x240), \
-        'Old FL3 slot [6] region [0x00befdc0, 0x00bf0000) must be clean stock zeros before 02b/02c'
+        'Old FL3 slot [6] region [0x00befdc0, 0x00bf0000) must be clean stock zeros before 02c-af'
     assert candidate[EARLY_STACK_LO - BASE:EARLY_STACK_HI - BASE] == bytes(EARLY_STACK_HI - EARLY_STACK_LO), \
         'CP early-boot stack [0x109d5c, 0x109f28) must remain completely zero'
     assert candidate[ASPECT_SOURCE + 0x900 - BASE:ASPECT_SOURCE + 0x1000 - BASE] == bytes(0x700), \
@@ -308,7 +318,7 @@ def build(stock_cp, out):
     target.write_bytes(candidate)
     (out / 'resident.bin').write_bytes(code)
     (out / 'optional.bin').write_bytes(optional_code)
-    save(out / 'build.json', dict(passed=True, version='4.79', stock_sha256=sha(stock_cp),
+    save(out / 'build.json', dict(passed=True, version='4.85', stock_sha256=sha(stock_cp),
         baseline_sha256=sha(baseline), sha256=sha(target), bytes=len(candidate),
         RX=hex(RX), resident_used=resident_used, resident_capacity=RX_END-RX,
         optional_crc32=hex(crc), optional_bytes=len(optional_code),
@@ -330,6 +340,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stock-cp', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--features', type=Path, default=None)
     args = parser.parse_args()
     assert __debug__
-    print(build(args.stock_cp, args.output))
+    print(build(args.stock_cp, args.output, features_path=args.features))

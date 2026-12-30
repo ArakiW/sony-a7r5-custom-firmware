@@ -29,7 +29,7 @@ typedef int (*clock_fn)(int,struct time_value *);
 typedef int (*sleep_fn)(const void *,void *);
 static const struct time_value pause={0,10000000};
 static struct r5f_index catalog;
-static uint32_t published,ready,applied,dirty,service_busy,command_state,command_sequence;
+static uint32_t published,ready,applied,dirty,service_busy,command_state,command_sequence,auto_off_pending;
 static uint64_t desired,handled;
 static uint32_t saved,saved_valid,sequence,token,synced,attempts;
 static uint64_t retry_at,attempted,collect_at;
@@ -85,7 +85,7 @@ int r5_filter_catalog_ready(const struct r5f_index *index,unsigned selected,unsi
     {uint64_t old=LOAD(&desired);if(!(old>>32))(void)CAS(&desired,&old,selected);}
     saved=selected;saved_valid=persisted;synced=0;attempted=UINT64_MAX;attempts=0;retry_at=0;
     recovery.key.seq=0;STORE(&accept_stamp,0);STORE(&job_state,0);STORE(&job_object,0);
-    token=r5_session_epoch()+1;collect_pending=1;collect_at=0;
+    token=r5_session_epoch()+1;collect_pending=1;collect_at=0;STORE(&auto_off_pending,0u);
     if(LOAD(&command_state)==3)STORE(&command_state,0);STORE(&dirty,1);STORE(&ready,1);return 0;
 }
 int r5_filter_request(unsigned n){
@@ -93,7 +93,15 @@ int r5_filter_request(unsigned n){
     if(n>R5F_SLOTS||!current()||(n&&!(r5_filter_available_mask()&(1u<<(n-1)))))return -1;
     do{if(state==1||state==4)return -1;}while(!CAS(&command_state,&state,4));
     old=LOAD(&desired);serial=(uint32_t)(old>>32);if(serial==UINT32_MAX){STORE(&command_state,3);return -1;}
+    if(n)STORE(&auto_off_pending,0u);
     serial++;STORE(&command_sequence,serial);STORE(&desired,((uint64_t)serial<<32)|n);STORE(&command_state,1);r5_session_wake();return 0;
+}
+void r5_filter_auto_off(void){
+    if(!current())return;
+    if(!LOAD(&applied)&&!(unsigned)LOAD(&desired))return;
+    if(r5_filter_request(0u)==0)return;
+    STORE(&auto_off_pending,1u);
+    r5_session_wake();
 }
 void r5_filter_refresh_construct425(void *object,const void *params){
     uint32_t state=LOAD(&job_state);
@@ -233,6 +241,11 @@ void r5_filter_service(void){
     if(now(clock_source(),&t))goto done;
     if(recovery.key.seq){recover(t);goto done;}
     state=LOAD(&command_state);if(state==4)goto done;
+    if(LOAD(&auto_off_pending)&&state!=1){
+        STORE(&auto_off_pending,0u);
+        if(LOAD(&applied)||(unsigned)LOAD(&desired))(void)r5_filter_request(0u);
+        state=LOAD(&command_state);
+    }
     want=LOAD(&desired);n=(unsigned)want;explicit_command=state==1;
     if(state==3||(!LOAD(&dirty)&&want==LOAD(&handled))){collect(t);goto done;}
     if(n>R5F_SLOTS||(n&&!(catalog.mask&(1u<<(n-1))))){finish(want,n,explicit_command,0,0,t);goto done;}

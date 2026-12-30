@@ -1,6 +1,7 @@
 /* Minimal native option lists for mode-aware custom sounds sharing the cold-boot R5S catalog:
- *   - Still-only (exact Sony 0x0456 mode mask):   Shutter (0x636/0x637) & Focus (0x639/0x63a)
- *   - Movie/S&Q-only (exact Sony 0x0457 mask):    REC Start (0x645/0x646) & REC Stop (0x647/0x648)
+ *   - Still-only (+0x28=1, +0x29=0):      Shutter (0x64a/0x637) & Focus (0x639/0x63a)
+ *   - Movie/S&Q-only (+0x28=0, +0x29=1):  REC Start (0x645/0x646) & REC Stop (0x647/0x648)
+ * All 8 descriptors retain r5_native_menu_template's camera model table (+0x2c..+0x53, idx16=1 for A7R V).
  * No SD enumeration, durable writes, conversion or native sound RPC runs on UI. */
 #include "r5_sound_menu437.h"
 extern const unsigned char r5_native_menu_template[0xc0];
@@ -83,19 +84,14 @@ unsigned r5sound_menu_row_available(unsigned id){
  n=id-R5RECSTOP_VOLUME_ROW_FIRST;if(n<R5RECSTOP_VOLUME_ROW_COUNT)return !r5recstop_volume_blocked();
  n=id-R5RECSTOP_ROW_FIRST;return n<R5RECSTOP_ROW_COUNT&&n<=count();
 }
-/* Exact Sony A7R V 4.00 mode-visibility bitmasks (+0x28..+0x53) copied verbatim
- * from 0x0456 (Audio Signals, Still-only) & 0x0457 (Audio Signals Start/End, Movie/S&Q-only). */
+/* True Sony A7R V shooting-mode visibility flags verified from 0x1bc88e8 / 0x1bcfd88:
+ *   +0x28 (uint8): visible in Still mode (1=yes, 0=no)
+ *   +0x29 (uint8): visible in Movie & S&Q mode (1=yes, 0=no)
+ *   +0x2c..+0x53 (uint16[20]): camera-model compatibility table (idx16 @ +0x4c = A7R V;
+ *     already 1 across all 20 models in r5_native_menu_template, never overwrite from 0x0457!). */
 static void set_mode_visibility(unsigned char *d,unsigned movie_only){
- static const uint32_t still_mask[11]={
-  0x00000101u,0x00000000u,0x00000000u,0x00000000u,0x00010001u,0x00000000u,
-  0x00000000u,0x00010000u,0x00000001u,0x00010001u,0x00010001u
- };
- static const uint32_t movie_mask[11]={
-  0x00000101u,0x00010001u,0x00010001u,0x00010001u,0x00000000u,0x00010000u,
-  0x00010001u,0x00000000u,0x00010000u,0x00000000u,0x00000000u
- };
- const uint32_t *m=movie_only?movie_mask:still_mask;
- for(unsigned i=0;i<11u;i++)put32(d,0x28u+i*4u,m[i]);
+ d[0x28u]=movie_only?0u:1u;
+ d[0x29u]=movie_only?1u:0u;
 }
 static void table(unsigned char *d,unsigned char rows[][0x80],struct pair *pairs,unsigned first,unsigned names,unsigned title,unsigned help,unsigned icon,unsigned total,unsigned movie_only,const void *get,const void *stage,const void *commit,const void *blocked){
  copy(d,r5_native_menu_template,0xc0);

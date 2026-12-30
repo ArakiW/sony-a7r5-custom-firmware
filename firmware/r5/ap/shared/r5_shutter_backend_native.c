@@ -123,11 +123,14 @@ int r5ss_backend_resume(r5ss_native_backend *b){
                                  b->installed_bytes,&registered);
  if(state)return state<0?bad(b,0x83u):state;
  if(registered){
+  (void)r5ss_native_gain_unbind17();
   r5ss_table_request remove={0};uint32_t status=~0u;remove.kind=R5SS_NATIVE_KIND;
   r5ss_native_set_table(&remove,&status);b->last_native=status;
   if(status)return bad(b,0x84u);
+ }else if(b->shutter_bind_mode){
+  (void)r5ss_native_gain_unbind17();
  }
- b->registered=0;b->installed_generation=0;b->installed_bytes=0;b->shutter_pending_bind=0;b->rec_mode_used=0;
+ b->registered=0;b->installed_generation=0;b->installed_bytes=0;b->shutter_pending_bind=0;b->shutter_bind_mode=0;b->rec_mode_used=0;
  if(stale){b->cp_owned=0;b->cp=(r5ss_dmm_extent){0};b->abandoned++;}
  b->encoded=0;b->offered_generation=0;b->encoded_bytes=0;b->padded_bytes=0;
  b->fault=0;b->last_native=0;return R5SS_OK;
@@ -174,15 +177,22 @@ int r5ss_backend_stop(void *ctx){
  b->stops++;
  return R5SS_OK;
 }
-int r5ss_backend_install(void *ctx,uint32_t generation){
+int r5ss_backend_install_mode(void *ctx,uint32_t generation,uint32_t bind_mode){
  r5ss_native_backend *b=ctx;
- if(!b||!b->session_witness||b->fault)return R5SS_NATIVE;
- if(b->installed_generation==generation&&b->registered&&!b->shutter_pending_bind)return R5SS_OK;
+ if(!b||!b->session_witness||b->fault||bind_mode>2u)return R5SS_NATIVE;
+ if(b->installed_generation==generation&&b->registered&&!b->shutter_pending_bind&&
+    b->shutter_bind_mode==bind_mode)return R5SS_OK;
  if(b->shutter_pending_bind&&b->installed_generation==generation&&b->registered){
-  int bind_rc=r5ss_native_gain_bind17(b->cp.physical,b->installed_bytes);
+  if(bind_mode==0u){
+   if(b->shutter_bind_mode)(void)r5ss_native_gain_unbind17();
+   b->shutter_pending_bind=0;b->shutter_bind_mode=0;
+   b->imports++;b->encoded=0;
+   return R5SS_OK;
+  }
+  int bind_rc=r5ss_native_gain_bind17_mode(b->cp.physical,b->installed_bytes,bind_mode==2u);
   if(bind_rc>0)return R5SS_BUSY;
   if(bind_rc<0){b->shutter_pending_bind=0;return bad(b,0x58u);}
-  b->shutter_pending_bind=0;
+  b->shutter_pending_bind=0;b->shutter_bind_mode=bind_mode;
   b->imports++;b->encoded=0;
   return R5SS_OK;
  }
@@ -191,6 +201,7 @@ int r5ss_backend_install(void *ctx,uint32_t generation){
  if(state)return state<0?state:R5SS_BUSY;
  uint32_t status=~0u;
  if(b->registered){
+  if(b->shutter_bind_mode){(void)r5ss_native_gain_unbind17();b->shutter_bind_mode=0;}
   r5ss_table_request remove={0};remove.kind=R5SS_NATIVE_KIND;
   r5ss_native_set_table(&remove,&status);b->last_native=status;
   if(status)return bad(b,0x51u);
@@ -204,20 +215,33 @@ int r5ss_backend_install(void *ctx,uint32_t generation){
  if(status)return bad(b,0x57u);
  b->registered=1;b->installed_generation=generation;
  b->installed_bytes=b->encoded_bytes;
+ if(bind_mode==0u){
+  if(b->shutter_bind_mode)(void)r5ss_native_gain_unbind17();
+  b->shutter_pending_bind=0;b->shutter_bind_mode=0;
+  b->imports++;b->encoded=0;
+  return R5SS_OK;
+ }
  b->shutter_pending_bind=1;
- int bind_rc=r5ss_native_gain_bind17(b->cp.physical,b->installed_bytes);
+ int bind_rc=r5ss_native_gain_bind17_mode(b->cp.physical,b->installed_bytes,bind_mode==2u);
  if(bind_rc>0)return R5SS_BUSY;
  if(bind_rc<0){b->shutter_pending_bind=0;return bad(b,0x58u);}
- b->shutter_pending_bind=0;
+ b->shutter_pending_bind=0;b->shutter_bind_mode=bind_mode;
  b->imports++;
  b->encoded=0;
  return R5SS_OK;
+}
+int r5ss_backend_install(void *ctx,uint32_t generation){
+ return r5ss_backend_install_mode(ctx,generation,1u);
 }
 int r5ss_backend_unload(r5ss_native_backend *b){
  if(!b||!b->session_witness||b->fault)return R5SS_NATIVE;
  b->shutter_pending_bind=0;
  int state=r5ss_backend_poll(b);if(state)return state<0?state:R5SS_BUSY;
  uint32_t status=~0u;
+ if(b->shutter_bind_mode||b->registered){
+  (void)r5ss_native_gain_unbind17();
+  b->shutter_bind_mode=0;
+ }
  if(b->registered){
   r5ss_table_request remove={0};remove.kind=R5SS_NATIVE_KIND;
   r5ss_native_set_table(&remove,&status);b->last_native=status;

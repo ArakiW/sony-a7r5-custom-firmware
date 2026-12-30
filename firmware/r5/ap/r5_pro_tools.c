@@ -159,6 +159,122 @@ void r5_pro_compute_spot_hud(uint8_t mode, uint8_t ire, uint8_t flags, uint8_t p
  *p = 0;
 }
 
+/* ---------------- Pure File-Copy & Atomic MEXP Commit Helpers (Host-Testable) ---------------- */
+static void build_prefixed_name_pro(char *dst, const char *prefix, const char *fname, unsigned max_len) {
+ unsigned i = 0;
+ while (prefix && *prefix && i + 1u < max_len) dst[i++] = *prefix++;
+ while (fname && *fname && i + 1u < max_len) dst[i++] = *fname++;
+ dst[i] = 0;
+}
+
+static void build_path3_pro_any(char *dst, char drv, const char *a, const char *b, const char *c) {
+ char *p = dst;
+ *p++ = drv; *p++ = ':'; *p++ = '/';
+ while (a && *a) *p++ = *a++;
+ if (b && *b) { *p++ = '/'; while (*b) *p++ = *b++; }
+ if (c && *c) { *p++ = '/'; while (*c) *p++ = *c++; }
+ *p = 0;
+}
+
+int r5_pro_copy_file_io(const r5_uhdr_io *io, const char *src_path, const char *dst_path) {
+ if (!io || !src_path || !dst_path) return -1;
+ uint64_t fin = 0, fout = 0;
+ uint32_t bsz = 524288u; /* 512 KiB burst buffer: 8x fewer SD syscalls on 48 MB Extra Fine JPGs */
+ uint8_t *buf = (uint8_t *)io->alloc(io->ctx, bsz);
+ if (!buf) { bsz = 65536u; buf = (uint8_t *)io->alloc(io->ctx, bsz); }
+ if (!buf) return -1;
+ int rc = -1;
+ if (!io->open_ro(io->ctx, src_path, &fin)) {
+  if (!io->open_wo(io->ctx, dst_path, &fout)) {
+   rc = 0;
+   for (;;) {
+    uint64_t got = 0;
+    if (io->read(io->ctx, fin, buf, bsz, &got)) { rc = -1; break; }
+    if (!got) break;
+    if (io->write(io->ctx, fout, buf, got)) { rc = -1; break; }
+   }
+   int flush_rc = (!rc && io->flush) ? io->flush(io->ctx, fout) : 0;
+   int close_out_rc = io->close(io->ctx, fout);
+   if (flush_rc != 0 || close_out_rc != 0) rc = -1;
+  }
+  (void)io->close(io->ctx, fin);
+ }
+ io->free(io->ctx, buf);
+ return rc;
+}
+
+int r5_pro_mexp_commit_shot2(char drv, const char *dname, const char *jname,
+                             const char *jpg_path, int has_arw,
+                             const char *p_swp, const char *dst_path,
+                             const r5_uhdr_io *io,
+                             int (*rm_fn)(const char *),
+                             int (*rn_fn)(const char *, const char *),
+                             uint32_t *out_album_ok, int *out_bak_warn, int *out_kept_both) {
+ if (out_album_ok) *out_album_ok = 0u;
+ if (out_bak_warn) *out_bak_warn = 0;
+ if (out_kept_both) *out_kept_both = 0;
+ if (!io || !rm_fn || !rn_fn || !p_swp) return R5_UHDR_ERR_IO;
+
+ int can_album = (dname && dname[0] && jname && jname[0] && jpg_path && jpg_path[0]);
+ if (!can_album) {
+  if (!dst_path) { (void)rm_fn(p_swp); return R5_UHDR_OK; }
+  (void)rm_fn(dst_path);
+  if (rn_fn(p_swp, jname ? jname : "MEXP.JPG") != 0) {
+   (void)rm_fn(p_swp);
+   return R5_UHDR_ERR_IO;
+  }
+  return R5_UHDR_OK;
+ }
+
+ /* Non-colliding per-photo backup name in DCIM so failed archives are NEVER clobbered by next MEXP! */
+ char bak_name[32], p_tmpbak[64];
+ build_prefixed_name_pro(bak_name, "_MB0_", jname, sizeof(bak_name));
+ build_path3_pro_any(p_tmpbak, drv, "DCIM", dname, bak_name);
+ int bak_rc = rn_fn(jpg_path, bak_name);
+ if (bak_rc != 0) {
+  build_prefixed_name_pro(bak_name, "_MB1_", jname, sizeof(bak_name));
+  build_path3_pro_any(p_tmpbak, drv, "DCIM", dname, bak_name);
+  bak_rc = rn_fn(jpg_path, bak_name);
+ }
+ if (bak_rc == 0) {
+  if (rn_fn(p_swp, jname) == 0) {
+   if (out_album_ok) *out_album_ok = 1u;
+   if (has_arw) {
+    /* RAW+JPG: drop temporary JPG backup IMMEDIATELY (<2ms in DCIM/); both lossless .ARWs stay intact. */
+    (void)rm_fn(p_tmpbak);
+    if (dst_path) (void)r5_pro_copy_file_io(io, jpg_path, dst_path);
+   } else {
+    /* Album playback is live; archive blended copy if caller did not pre-archive into MEXP/. */
+    if (dst_path) (void)r5_pro_copy_file_io(io, jpg_path, dst_path);
+    /* JPG-only: archive Shot #2 original in MEXP/ORIG_<jname>; keep DCIM/_MB0_<jname> if archive fails! */
+    char fn_bak[32], p_bak[64];
+    build_prefixed_name_pro(fn_bak, "ORIG_", jname, sizeof(fn_bak));
+    build_path3_pro_any(p_bak, drv, "MEXP", fn_bak, 0);
+    if (r5_pro_copy_file_io(io, p_tmpbak, p_bak) == 0) {
+     (void)rm_fn(p_tmpbak);
+    } else {
+     if (out_bak_warn) *out_bak_warn = 1;
+     return R5_UHDR_ERR_IO;
+    }
+   }
+   return R5_UHDR_OK;
+  }
+  /* Swap failed: try restoring Shot #2 original from p_tmpbak -> jname */
+  if (rn_fn(p_tmpbak, jname) == 0) {
+   (void)rm_fn(p_swp);
+  } else {
+   /* Restore also failed: preserve BOTH p_tmpbak and p_swp for recovery! */
+   if (out_kept_both) *out_kept_both = 1;
+  }
+  return R5_UHDR_ERR_IO;
+ }
+
+ /* Same-dir rename unavailable: fallback archive blended copy directly into MEXP/ (if not already saved) */
+ int cp_rc = dst_path ? r5_pro_copy_file_io(io, p_swp, dst_path) : 0;
+ (void)rm_fn(p_swp);
+ return (cp_rc == 0) ? R5_UHDR_OK : R5_UHDR_ERR_IO;
+}
+
 #ifndef R5_PRO_HOST_TEST
 
 static uint32_t p_get32(const uint8_t *p) {
@@ -236,50 +352,13 @@ static int str_eq_pro(const char *a, const char *b) {
  return *a == *b;
 }
 
-static void build_prefixed_name_pro(char *dst, const char *prefix, const char *fname, unsigned max_len) {
- unsigned i = 0;
- while (prefix && *prefix && i + 1u < max_len) dst[i++] = *prefix++;
- while (fname && *fname && i + 1u < max_len) dst[i++] = *fname++;
- dst[i] = 0;
-}
-
-static int copy_file_io_pro(const r5_uhdr_io *io, const char *src_path, const char *dst_path) {
- uint64_t fin = 0, fout = 0;
- uint32_t bsz = 524288u; /* 512 KiB burst buffer: 8x fewer SD syscalls on 48 MB Extra Fine JPGs */
- uint8_t *buf = (uint8_t *)io->alloc(io->ctx, bsz);
- if (!buf) { bsz = 65536u; buf = (uint8_t *)io->alloc(io->ctx, bsz); }
- if (!buf) return -1;
- int rc = -1;
- if (!io->open_ro(io->ctx, src_path, &fin)) {
-  if (!io->open_wo(io->ctx, dst_path, &fout)) {
-   rc = 0;
-   for (;;) {
-    uint64_t got = 0;
-    if (io->read(io->ctx, fin, buf, bsz, &got)) { rc = -1; break; }
-    if (!got) break;
-    if (io->write(io->ctx, fout, buf, got)) { rc = -1; break; }
-   }
-   if (!rc && io->flush) (void)io->flush(io->ctx, fout);
-   io->close(io->ctx, fout);
-  }
-  io->close(io->ctx, fin);
- }
- io->free(io->ctx, buf);
- return rc;
-}
-
 static void copy_str_s(char *dst, const char *src, unsigned max_len) {
  unsigned i = 0;
  while (i + 1u < max_len && src[i]) { dst[i] = src[i]; i++; }
  dst[i] = 0;
 }
 static void build_path3_s(char *dst, char drv, const char *a, const char *b, const char *c) {
- char *p = dst;
- *p++ = drv; *p++ = ':'; *p++ = '/';
- while (a && *a) *p++ = *a++;
- if (b && *b) { *p++ = '/'; while (*b) *p++ = *b++; }
- if (c && *c) { *p++ = '/'; while (*c) *p++ = *c++; }
- *p = 0;
+ build_path3_pro_any(dst, drv, a, b, c);
 }
 
 static void mexp_clear_shot1_state(void) {
@@ -596,13 +675,14 @@ const char *r5_pro_menu_text(unsigned id) {
    if (((r5_constraint_state_sig() >> 8) & 0xffu) == 10u) return "[已锁定] 与对焦包围互斥，请先切回普通驱动模式";
    return "[已锁定] 请先将原厂「文件格式」设为 JPG 或 RAW+JPG";
   }
-  if (LOAD(&g_mexp_has_shot1)) return "第1张全屏半透明叠图已就绪，拍第2张即合成并可相册直看(原图备份MEXP)";
-  return "[已就绪] 拍第1张全屏640x480叠图，拍第2张合成相册直看(原图备份MEXP)";
+  if (LOAD(&g_mexp_has_shot1)) return "第1张叠图已就绪，拍第2张合成相册直看(纯JPG备MEXP/ORIG_，RAW+JPG留原ARW)";
+  return "[已就绪] 拍第1张叠图，第2张合成相册直看(纯JPG备MEXP/ORIG_，RAW+JPG留原ARW)";
  }
  return 0;
 }
 
 /* ---------------- Lock-Free Overlay Getters ---------------- */
+/* 100% lock-free (ZERO Sony APID model_lock calls): safe on LiveView GUI draw thread! */
 void r5_pro_get_rf_cfg(struct r5_pro_rf_cfg *out) {
  uint32_t m = LOAD(&g_rf_mode);
  out->mode = m;
@@ -610,7 +690,7 @@ void r5_pro_get_rf_cfg(struct r5_pro_rf_cfg *out) {
  if (m == 0u || m >= R5_RF_ROW_COUNT) return;
  out->scale_milli = (uint32_t)k_rf_specs[m].scale_milli;
  out->dark_mask   = k_rf_specs[m].dark_mask;
- out->save_crop   = (uint8_t)(k_rf_specs[m].save_crop && r5_rf_crop_row_allowed());
+ out->save_crop   = k_rf_specs[m].save_crop;
 }
 
 void r5_pro_get_spot_snap(struct r5_pro_spot_snap *out) {
@@ -658,10 +738,16 @@ int r5_pro_mexp_is_armed(void) {
  return (LOAD(&g_mexp_mode) != 0u && LOAD(&g_mexp_has_shot1) != 0u);
 }
 
+/* 100% lock-free (ZERO Sony APID model_lock calls): safe on OSAL inbound IPC thread! */
+int r5_pro_any_sd_job_configured(void) {
+ uint32_t m = LOAD(&g_rf_mode);
+ return (LOAD(&g_mexp_mode) != 0u) || (m < R5_RF_ROW_COUNT && k_rf_specs[m].save_crop != 0u);
+}
+
+/* Worker-thread-only constraint check (may query Sony APID model getters safely off inbound thread). */
 int r5_pro_any_sd_job_enabled(void) {
- struct r5_pro_rf_cfg rf;
- r5_pro_get_rf_cfg(&rf);
- return rf.save_crop || (LOAD(&g_mexp_mode) != 0u && !r5_mexp_menu_blocked());
+ if (!r5_pro_any_sd_job_configured()) return 0;
+ return !r5_mexp_menu_blocked();
 }
 
 int r5_pro_mexp_copy_tex(uint16_t *dst_pixels, uint32_t *out_seq) {
@@ -837,6 +923,17 @@ static int pro_cfg_io(int write_mode) {
 void r5_pro_boot(void) {
  if (!LOAD(&g_boot_done)) {
   (void)pro_cfg_io(0);
+#if defined(R5_MODULAR_BUILD)
+#if !R5_FEAT_RANGEFINDER
+  STORE(&g_rf_mode, 0u);
+#endif
+#if !R5_FEAT_SPOT_METER
+  STORE(&g_spot_mode, 0u);
+#endif
+#if !R5_FEAT_MULTI_EXPOSURE
+  STORE(&g_mexp_mode, 0u);
+#endif
+#endif
   STORE(&g_boot_done, 1u);
   __atomic_fetch_add(&g_rf_rev, 1u, __ATOMIC_RELEASE);
   __atomic_fetch_add(&g_spot_rev, 1u, __ATOMIC_RELEASE);
@@ -853,7 +950,11 @@ void r5_pro_service(void) {
  }
  /* Sync Waveform Display (0x443) + Spot Meter (0x63d) power gate to CP on boot/wake/toggle */
  uint32_t epoch = r5_session_epoch();
+#if defined(R5_MODULAR_BUILD) && !R5_FEAT_WAVEFORM_V2
+ uint8_t wfm_on = 0u;
+#else
  uint8_t wfm_on = (__atomic_load_n(&r5_pro_native_081b_val, __ATOMIC_RELAXED) == 0u) ? 1u : 0u;
+#endif
  uint8_t spot_on = (LOAD(&g_spot_mode) != 0u) ? 2u : 0u;
  uint32_t want = 0x80u | (uint32_t)(wfm_on | spot_on);
  if (g_cp_gate_epoch != epoch || g_cp_gate_sent != want) {
@@ -983,7 +1084,7 @@ void r5_pro_on_new_jpg(char drv, const char *dname, const char *jname,
  /* 1. Phase 1 Rangefinder Lossless DCT Crop (< 0.5s, 217 KiB RAM, preserves 61MP original!) */
  struct r5_pro_rf_cfg rf;
  r5_pro_get_rf_cfg(&rf);
- if (rf.save_crop && rf.scale_milli >= 1100u) {
+ if (rf.save_crop && rf.scale_milli >= 1100u && r5_rf_crop_row_allowed()) {
   char cdir[16], tmp_path[48], dst_path[48];
   build_path3_s(cdir, drv, "CROP", 0, 0);
   (void)r5_native_fsys_mkdir(cdir);
@@ -1086,67 +1187,52 @@ void r5_pro_on_new_jpg(char drv, const char *dname, const char *jname,
    mexp_clear_shot1_state();
    __atomic_fetch_add(&g_mexp_rev, 1u, __ATOMIC_RELEASE);
 
-   char mdir[24], dst_path[64], p_swp[64], p_tmpbak[64];
+   char mdir[24], dst_path[64], p_wrk[64], p_swp[64];
    build_path3_s(mdir, drv, "MEXP", 0, 0);
    (void)r5_native_fsys_mkdir(mdir);
    build_path3_s(dst_path, drv, "MEXP", jname, 0);
-   int can_album = (dname && dname[0] && jname && jname[0]);
-   if (can_album) {
-    build_path3_s(p_swp, drv, "DCIM", dname, "_MSWP.TMP");
-    build_path3_s(p_tmpbak, drv, "DCIM", dname, "_MEXPBAK.TMP");
-   } else {
-    build_path3_s(p_swp, drv, "MEXP", "MEXPTMP0.TMP", 0);
-    p_tmpbak[0] = 0;
-   }
-   (void)r5_native_fsys_remove(p_swp);
+   build_path3_s(p_wrk, drv, "MEXP", "_MEXPWRK.TMP", 0);
+   (void)r5_native_fsys_remove(p_wrk);
    uint32_t ow = 0, oh = 0, ob = 0, album_ok = 0;
+   int bak_warn = 0, kept_both = 0;
    uintptr_t sp_fn = (uintptr_t)pro_spawn_worker;
    __asm__ volatile("" : "+r"(sp_fn));
-   int rc = r5_uhdr_mexp_blend_ex(io, shot1, jpg_path, p_swp, mmode, &ow, &oh, &ob, (r5_mexp_spawn_fn)sp_fn);
-   if (rc == R5_UHDR_OK && ob > 8192u) {
-    if (can_album) {
-     /* Instant 1ms metadata swap: DCIM/<jname> -> _MEXPBAK.TMP, _MSWP.TMP -> DCIM/<jname> */
-     (void)r5_native_fsys_remove(p_tmpbak);
-     if (!r5_native_fsys_rename(jpg_path, "_MEXPBAK.TMP")) {
-      if (!r5_native_fsys_rename(p_swp, jname)) {
-       album_ok = 1u;
-       /* Album playback is now LIVE! Archive compact 3.5 MB blended JPEG into MEXP/<jname>. */
-       (void)copy_file_io_pro(io, jpg_path, dst_path);
-       if (has_arw) {
-        /* RAW+JPG: both lossless .ARWs remain intact in DCIM/; skip 48 MB JPG backup copy (~5s saved)! */
-        (void)r5_native_fsys_remove(p_tmpbak);
-       } else {
-        /* JPG-only: preserve Shot #2 original in MEXP/ORIG_<jname>. */
-        char fn_bak[32], p_bak[64];
-        build_prefixed_name_pro(fn_bak, "ORIG_", jname, sizeof(fn_bak));
-        build_path3_s(p_bak, drv, "MEXP", fn_bak, 0);
-        if (!copy_file_io_pro(io, p_tmpbak, p_bak)) {
-         (void)r5_native_fsys_remove(p_tmpbak);
-        }
-       }
-      } else {
-       (void)r5_native_fsys_rename(p_tmpbak, jname);
-       (void)r5_native_fsys_remove(p_swp);
-       rc = R5_UHDR_ERR_IO;
-      }
+   /* Ver. 4.46: Blend strictly into MEXP/_MEXPWRK.TMP (ZERO open write handles in DCIM/ during 7s blend!) */
+   int rc = r5_uhdr_mexp_blend_ex(io, shot1, jpg_path, p_wrk, mmode, &ow, &oh, &ob, (r5_mexp_spawn_fn)sp_fn);
+   if (rc == R5_UHDR_OK && ob > 8192u && r5_session_current()) {
+    (void)r5_native_fsys_remove(dst_path);
+    if (r5_native_fsys_rename(p_wrk, (jname && jname[0]) ? jname : "MEXP.JPG") != 0) {
+     (void)r5_native_fsys_remove(p_wrk);
+     rc = R5_UHDR_ERR_IO;
+    } else if (dname && dname[0] && jname && jname[0]) {
+     /* MEXP/<jname> archive is already live; stage compact ~2.5MB copy into DCIM/_MSWP.TMP for <2ms swap! */
+     build_path3_s(p_swp, drv, "DCIM", dname, "_MSWP.TMP");
+     (void)r5_native_fsys_remove(p_swp);
+     if (r5_pro_copy_file_io(io, dst_path, p_swp) == 0) {
+      uintptr_t p_rm = (uintptr_t)r5_native_fsys_remove;
+      uintptr_t p_rn = (uintptr_t)r5_native_fsys_rename;
+      __asm__ volatile("" : "+r"(p_rm), "+r"(p_rn));
+      rc = r5_pro_mexp_commit_shot2(drv, dname, jname, jpg_path, has_arw, p_swp, 0, io,
+                                    (int (*)(const char *))p_rm,
+                                    (int (*)(const char *, const char *))p_rn,
+                                    &album_ok, &bak_warn, &kept_both);
      } else {
-      /* Same-dir rename unavailable: fallback archive directly into MEXP/ */
-      (void)copy_file_io_pro(io, p_swp, dst_path);
       (void)r5_native_fsys_remove(p_swp);
-     }
-    } else {
-     (void)r5_native_fsys_remove(dst_path);
-     if (r5_native_fsys_rename(p_swp, jname)) {
-      (void)r5_native_fsys_remove(p_swp);
-      rc = R5_UHDR_ERR_IO;
      }
     }
    } else {
-    (void)r5_native_fsys_remove(p_swp);
+    (void)r5_native_fsys_remove(p_wrk);
+    if (rc == R5_UHDR_OK && !r5_session_current()) rc = R5_UHDR_CANCELED;
    }
    if (log_fn) {
-    uint32_t lv[5] = { mmode, ow, oh, ob, album_ok };
-    (void)log_fn((unsigned)drv, rc == R5_UHDR_OK ? "MEXP_OK" : "MEXP_ERR2", jname, rc, lv, 5);
+    const char *mtag = (rc == R5_UHDR_OK) ? "MEXP_OK"
+                     : (bak_warn ? "MEXP_WARN_BAK" : (kept_both ? "MEXP_ERR2_KEEP" : "MEXP_ERR2"));
+    uint32_t bak_flags = (has_arw ? 1u : 0u)
+                       | ((!has_arw && album_ok && !bak_warn) ? 2u : 0u)
+                       | (bak_warn ? 4u : 0u)
+                       | (kept_both ? 8u : 0u);
+    uint32_t lv[6] = { mmode, ow, oh, ob, album_ok, bak_flags };
+    (void)log_fn((unsigned)drv, mtag, jname, rc, lv, 6);
    }
   }
  }

@@ -9,6 +9,7 @@
 #include "r5_stack_runtime.h"
 #include "r5_fn_pages.h"
 #include "r5_video_burst.h"
+#include "r5_localsend.h"
 extern void *r5_stage411_dlsym(void *,const char *);
 extern void *r5_stage411_child(void *);
 extern int *r5_ap_posix_errno(void);
@@ -69,6 +70,7 @@ void r5_stage421_power(const uint32_t *m){
     }while(!__atomic_compare_exchange_n(&gate,&old,next,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
     r5_session_wake();
     r5_uhdr_wake();
+    r5_localsend_wake();
 }
 void r5_session_cold(void){uint64_t expected=0;(void)__atomic_compare_exchange_n(&gate,&expected,CLOSED|WAKE,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);}
 int r5_session_prepare(void){
@@ -86,7 +88,7 @@ void *r5_stage421_loop(void *state){
     for(;;){
         uint32_t wseq=LOAD(&g_main_wake_seq);
         if(r5_session_prepare()){ready=r5_stage411_child(state)!=0;if(ready)r5sound_boot();r5_session_finish();}
-        r5_filter_service();r5_lenswb_service();r5_dcal_service();r5_vidbst_service();r5_uhdr_service();r5_pro_service();r5_stack_service();r5_fn_service();
+        r5_filter_service();r5_lenswb_service();r5_dcal_service();r5_vidbst_service();r5_uhdr_service();r5_localsend_service();r5_pro_service();r5_stack_service();r5_fn_service();
         int sound_busy=ready&&r5sound_service();
         uint32_t wait_ms=sound_busy?10u:(r5_filter_pending()?100u:(ready&&r5sound_burst_watch_active()?250u:1000u));
         r5_futex_wait_word(&g_main_wake_seq,wseq,wait_ms,sleep);

@@ -11,6 +11,7 @@
 #include "r5_dcal.h"
 #include "r5_fn_pages.h"
 #include "r5_video_burst.h"
+#include "r5_localsend.h"
 #include "r5_aspect_state.h"
 _Static_assert(R5SOUND_ROW_FIRST + R5SOUND_ROW_COUNT <= R5SOUND_VOLUME_ROW_FIRST, "sound/volume row overlap");
 _Static_assert(R5SOUND_VOLUME_ROW_FIRST + R5SOUND_VOLUME_ROW_COUNT <= R5_FILTER_ROW_FIRST, "volume/filter row overlap");
@@ -32,8 +33,14 @@ _Static_assert(R5RECSTART_ROW_FIRST + R5RECSTART_ROW_COUNT <= R5RECSTART_VOLUME_
 _Static_assert(R5RECSTART_VOLUME_ROW_FIRST + R5RECSTART_VOLUME_ROW_COUNT <= R5RECSTOP_ROW_FIRST, "recstartvol/recstop row overlap");
 _Static_assert(R5RECSTOP_ROW_FIRST + R5RECSTOP_ROW_COUNT <= R5RECSTOP_VOLUME_ROW_FIRST, "recstop/recstopvol row overlap");
 _Static_assert(R5RECSTOP_VOLUME_ROW_FIRST + R5RECSTOP_VOLUME_ROW_COUNT <= R5_RF_ROW_FIRST, "recstopvol/rf row overlap");
+_Static_assert(R5_RF_ROW_FIRST + R5_RF_ROW_COUNT <= R5_LOCALSEND_ROW_FIRST, "rf/localsend row overlap");
 extern unsigned r5_filter_selected(void);
 extern int r5_filter_request(unsigned);
+extern void r5_filter_auto_off(void);
+extern uint32_t r5_native_clook_get(void);
+extern void r5_native_clook_stage(uint32_t);
+extern void r5_native_clook_commit(uint32_t);
+extern uint32_t r5_native_clook_blocked(void);
 extern uint32_t r5_filter_available_mask(void);
 extern const char *r5_filter_short_name(unsigned);
 extern const char *r5_filter_full_name(unsigned);
@@ -108,11 +115,11 @@ static void initialize(void){
 }
 void r5_filter_menu_register(void *m,const void *begin,const void *end){
  initialize();r5_native_menu_insert(m,begin,end);r5_native_menu_insert(m,&menu_pair,&menu_pair+1);
- r5sound_menu_register_extra(m);r5_lenswb_menu_register_extra(m);r5_uhdr_menu_register_extra(m);r5_pro_menu_register_extra(m);r5_stack_menu_register_extra(m);r5_dcal_menu_register_extra(m);r5_vidbst_menu_register_extra(m);
+ r5sound_menu_register_extra(m);r5_lenswb_menu_register_extra(m);r5_uhdr_menu_register_extra(m);r5_pro_menu_register_extra(m);r5_stack_menu_register_extra(m);r5_dcal_menu_register_extra(m);r5_vidbst_menu_register_extra(m);r5_localsend_menu_register_extra(m);
 }
 void r5_filter_rows_register(void *m,const void *begin,const void *end){
  initialize();r5_native_row_insert(m,begin,end);r5_native_row_insert(m,row_pairs,row_pairs+R5_FILTER_ROW_COUNT);
- r5sound_rows_register_extra(m);r5_lenswb_rows_register_extra(m);r5_uhdr_rows_register_extra(m);r5_pro_rows_register_extra(m);r5_stack_rows_register_extra(m);r5_dcal_rows_register_extra(m);r5_vidbst_rows_register_extra(m);
+ r5sound_rows_register_extra(m);r5_lenswb_rows_register_extra(m);r5_uhdr_rows_register_extra(m);r5_pro_rows_register_extra(m);r5_stack_rows_register_extra(m);r5_dcal_rows_register_extra(m);r5_vidbst_rows_register_extra(m);r5_localsend_rows_register_extra(m);
 }
 static unsigned is_sound_menu(unsigned id){
  return id==R5SOUND_MENU_ID||id==R5SOUND_VOLUME_MENU_ID||id==R5FOCUS_MENU_ID||id==R5FOCUS_VOLUME_MENU_ID||
@@ -135,11 +142,11 @@ static unsigned sound_row_parent(unsigned id){
 }
 unsigned r5_filter_menu_normalize(void *self,unsigned id){
  if(is_sound_menu(id)){r5sound_menu_catalog_changed();return id;}
- if(id==R5_LENSWB_MENU_ID||id==R5_UHDR_MENU_ID||id==R5_RF_MENU_ID||id==R5_SPOT_MENU_ID||id==R5_MEXP_MENU_ID||id==R5_FSTACK_MENU_ID||id==R5_PXSHIFT_MENU_ID||id==R5_DCAL_MENU_ID||id==R5_S1HIRES_MENU_ID||id==R5_RAWBIT_MENU_ID||id==R5_BURST_MENU_ID)return id;
+ if(id==R5_LENSWB_MENU_ID||id==R5_UHDR_MENU_ID||id==R5_RF_MENU_ID||id==R5_SPOT_MENU_ID||id==R5_MEXP_MENU_ID||id==R5_FSTACK_MENU_ID||id==R5_PXSHIFT_MENU_ID||id==R5_DCAL_MENU_ID||id==R5_S1HIRES_MENU_ID||id==R5_RAWBIT_MENU_ID||id==R5_BURST_MENU_ID||id==R5_LOCALSEND_MENU_ID)return id;
  return id==R5_FILTER_MENU_ID?id:r5_native_menu_normalize(self,id);
 }
 unsigned r5_filter_row_normalize(void *self,unsigned id){
- return is_sound_row(id)||id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT||id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT||id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT||id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT||id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT||id-R5_S1HIRES_ROW_FIRST<R5_S1HIRES_ROW_COUNT||id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT||id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?id:r5_native_row_normalize(self,id);
+ return is_sound_row(id)||id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT||id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT||id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT||id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT||id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT||id-R5_S1HIRES_ROW_FIRST<R5_S1HIRES_ROW_COUNT||id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT||id-R5_LOCALSEND_ROW_FIRST<R5_LOCALSEND_ROW_COUNT||id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?id:r5_native_row_normalize(self,id);
 }
 static unsigned row_available(unsigned id){
  unsigned n=id-R5_FILTER_ROW_FIRST;
@@ -149,19 +156,35 @@ static unsigned is_vidbst_row(unsigned id){
  return id-R5_S1HIRES_ROW_FIRST<R5_S1HIRES_ROW_COUNT||id-R5_RAWBIT_ROW_FIRST<R5_RAWBIT_ROW_COUNT||id-R5_BURST_ROW_FIRST<R5_BURST_ROW_COUNT;
 }
 unsigned r5_filter_row_available(void *self,unsigned id){
- return is_sound_row(id)?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):is_vidbst_row(id)?r5_vidbst_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available(self,id);
+ return is_sound_row(id)?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):is_vidbst_row(id)?r5_vidbst_menu_row_available(id):id-R5_LOCALSEND_ROW_FIRST<R5_LOCALSEND_ROW_COUNT?r5_localsend_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available(self,id);
 }
 unsigned r5_filter_row_available_direct(void *self,unsigned id){
- return is_sound_row(id)?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):is_vidbst_row(id)?r5_vidbst_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available_direct(self,id);
+ return is_sound_row(id)?r5sound_menu_row_available(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?r5_lenswb_menu_row_available(id):id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?r5_uhdr_menu_row_available(id):(id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT||id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT||id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT)?r5_pro_menu_row_available(id):(id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT||id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT)?r5_stack_menu_row_available(id):id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?r5_dcal_menu_row_available(id):is_vidbst_row(id)?r5_vidbst_menu_row_available(id):id-R5_LOCALSEND_ROW_FIRST<R5_LOCALSEND_ROW_COUNT?r5_localsend_menu_row_available(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?row_available(id):r5_native_row_available_direct(self,id);
 }
 unsigned r5_filter_row_parent(void *self,unsigned id){
- return is_sound_row(id)?sound_row_parent(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?R5_LENSWB_MENU_ID:id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?R5_UHDR_MENU_ID:id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT?R5_RF_MENU_ID:id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT?R5_SPOT_MENU_ID:id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT?R5_MEXP_MENU_ID:id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT?R5_FSTACK_MENU_ID:id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT?R5_PXSHIFT_MENU_ID:id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?R5_DCAL_MENU_ID:is_vidbst_row(id)?r5_vidbst_row_parent(id):id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?R5_FILTER_MENU_ID:r5_native_row_parent(self,id);
+ return is_sound_row(id)?sound_row_parent(id):id-R5_LENSWB_ROW_FIRST<R5_LENSWB_ROW_COUNT?R5_LENSWB_MENU_ID:id-R5_UHDR_ROW_FIRST<R5_UHDR_ROW_COUNT?R5_UHDR_MENU_ID:id-R5_RF_ROW_FIRST<R5_RF_ROW_COUNT?R5_RF_MENU_ID:id-R5_SPOT_ROW_FIRST<R5_SPOT_ROW_COUNT?R5_SPOT_MENU_ID:id-R5_MEXP_ROW_FIRST<R5_MEXP_ROW_COUNT?R5_MEXP_MENU_ID:id-R5_FSTACK_ROW_FIRST<R5_FSTACK_ROW_COUNT?R5_FSTACK_MENU_ID:id-R5_PXSHIFT_ROW_FIRST<R5_PXSHIFT_ROW_COUNT?R5_PXSHIFT_MENU_ID:id-R5_DCAL_ROW_FIRST<R5_DCAL_ROW_COUNT?R5_DCAL_MENU_ID:is_vidbst_row(id)?r5_vidbst_row_parent(id):id-R5_LOCALSEND_ROW_FIRST<R5_LOCALSEND_ROW_COUNT?R5_LOCALSEND_MENU_ID:id-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT?R5_FILTER_MENU_ID:r5_native_row_parent(self,id);
 }
 unsigned r5_filter_menu_selected(void){return r5_filter_selected();}
+void r5_filter_ensure_neutral_clook(void){
+ /* Reset Creative Look to neutral ST (row 0 = 0x084c -> val 0) using the unhooked
+  * native commit so BW/SE/FL2/FL3 sub-parameters can never tint a custom filter. */
+ if(!r5_native_clook_blocked()&&r5_native_clook_get()!=0u)
+  r5_native_clook_commit(0x084cu);
+}
+void r5_clook_stage_hook(uint32_t raw){
+ r5_native_clook_stage(raw);
+ r5_filter_auto_off();
+}
+void r5_clook_commit_hook(uint32_t alias){
+ r5_native_clook_commit(alias);
+ r5_filter_auto_off();
+}
 void r5_filter_menu_select(unsigned n){
  if(n-R5_FILTER_ROW_FIRST<R5_FILTER_ROW_COUNT)n-=R5_FILTER_ROW_FIRST;
- if(n<R5_FILTER_ROW_COUNT && (n==0 || ((r5_filter_available_mask()>>(n-1))&1u)))
+ if(n<R5_FILTER_ROW_COUNT && (n==0 || ((r5_filter_available_mask()>>(n-1))&1u))){
+  if(n)r5_filter_ensure_neutral_clook();
   (void)r5_filter_request(n);
+ }
 }
 const char *r5_filter_menu_text(unsigned id){
  unsigned n;
@@ -171,6 +194,7 @@ const char *r5_filter_menu_text(unsigned id){
  const char *stk=r5_stack_menu_text(id);if(stk)return stk;
  const char *dcal=r5_dcal_menu_text(id);if(dcal)return dcal;
  const char *vb=r5_vidbst_menu_text(id);if(vb)return vb;
+ const char *ls=r5_localsend_menu_text(id);if(ls)return ls;
  const char *fn=r5_fn_menu_text(id);if(fn)return fn;
  const char *sound=r5sound_menu_text(id);if(sound)return sound;
  const char *page=r5_filter_page_text425(id);if(page)return page;

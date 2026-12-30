@@ -1,99 +1,126 @@
-/* Host ASan/UBSan unit tests for DCL2 v2 Display Color Calibration codec. */
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "r5_dcal.h"
 
-static uint32_t crc32_ieee_test(const uint8_t *p, size_t n) {
+static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+static uint32_t crc32_ieee(const uint8_t *p, size_t n) {
     uint32_t c = ~0u;
     for (size_t i = 0; i < n; i++) {
         c ^= p[i];
-        for (unsigned b = 0; b < 8u; b++)
+        for (unsigned b = 0; b < 8; b++)
             c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
     }
     return ~c;
 }
 
-static void put16_t(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
-static void put32_t(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+static void reseal(uint8_t buf[DCAL_FILE_SIZE]) {
+    put32(buf + 12u, crc32_ieee(buf + 16u, DCAL_FILE_SIZE - 16u));
 }
 
-int main(int argc, char **argv) {
-    /* 1. Empty identity file round-trip */
+int main(void) {
     uint8_t buf[DCAL_FILE_SIZE];
-    r5_dcal_encode_empty(buf);
     struct r5_dcal_profile lcd;
     uint32_t master = 99u;
-    assert(r5_dcal_parse(buf, sizeof(buf), &lcd, &master) == 0);
+
+    /* 1. Empty DCL3 v3 file (0-byte SD file clear path) */
+    r5_dcal_encode_empty(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) == 0);
     assert(master == 0u && lcd.flags == 0u);
-    assert(lcd.gain_q8[0] == 256u && lcd.gain_q8[1] == 256u && lcd.gain_q8[2] == 256u);
-    assert(lcd.mtx2[0] == 512 && lcd.mtx2[4] == 512 && lcd.mtx2[8] == 512 && lcd.mtx2[1] == 0);
-    assert(lcd.gamma[0][0] == 1024u && lcd.gamma[2][48] == 1024u);
+    assert(lcd.vph_cabc_en == 0u && lcd.vph_cabc_mode == 0u);
+    assert(lcd.vph_cabc_p4[2] == 0x10u && lcd.vph_cabc_p4[3] == 0x20u);
+    assert(lcd.vph_cabc_sub_en == 1u && lcd.vph_cabc_sub_thr == 0u);
+    assert(lcd.ycc2rgb[0] == 256 && lcd.ycc2rgb[4] == -48 && lcd.ycc2rgb[6] == 403);
 
-    /* 2. Full DCL2 v2 active profile round-trip */
-    put32_t(buf + 16, 1u);
-    uint8_t *lp = buf + 32;
-    uint32_t all_flags = DCAL_F_ENABLE | DCAL_F_GAIN | DCAL_F_MTX2 | DCAL_F_GAMMA_DIRECT |
-                         DCAL_F_CHROMA4Q_CUSTOM | DCAL_F_ENH8_CUSTOM | DCAL_F_DSI_WRCABC;
-    put32_t(lp + 0, all_flags);
-    put16_t(lp + 4, 240u); put16_t(lp + 6, 256u); put16_t(lp + 8, 270u);
-    int16_t m[9] = {500, 12, -8, -4, 515, 6, 3, -9, 520};
-    for (int i = 0; i < 9; i++) put16_t(lp + 10 + i * 2, (uint16_t)m[i]);
-    for (int c = 0; c < 3; c++)
-        for (int i = 0; i < 49; i++)
-            put16_t(lp + 28 + (c * 49 + i) * 2, (uint16_t)(i * 40 + c * 5));
-    memcpy(lp + 324, "R5-LCD-V14", 11);
-    for (int i = 0; i < 32; i++) lp[340 + i] = (uint8_t)(0x20 + i);
-    lp[372] = 1u;
-    for (int i = 0; i < 8; i++) lp[373 + i] = (uint8_t)(i + 3);
-    lp[381] = 0x00u;
-    put32_t(buf + 12, crc32_ieee_test(buf + 16, DCAL_FILE_SIZE - 16));
+    /* 2. Strictly reject legacy DCL2 v2 (800 B) and DCL1 v1 (712 B) */
+    uint8_t old_v2[800];
+    memset(old_v2, 0, sizeof(old_v2));
+    put32(old_v2 + 0u, 0x324C4344u); /* "DCL2" */
+    put32(old_v2 + 4u, 2u);
+    put32(old_v2 + 8u, 800u);
+    put32(old_v2 + 16u, 1u);
+    put32(old_v2 + 12u, crc32_ieee(old_v2 + 16u, sizeof(old_v2) - 16u));
+    assert(r5_dcal_parse(old_v2, sizeof(old_v2), &lcd, &master) != 0);
 
-    assert(r5_dcal_parse(buf, sizeof(buf), &lcd, &master) == 0);
-    assert(master == 1u && lcd.flags == all_flags);
-    assert(lcd.gain_q8[0] == 240u && lcd.gain_q8[2] == 270u);
-    assert(lcd.mtx2[0] == 500 && lcd.mtx2[2] == -8 && lcd.mtx2[8] == 520);
-    assert(lcd.gamma[1][48] == 48u * 40u + 5u);
-    assert(strcmp(lcd.name, "R5-LCD-V14") == 0);
-    assert(lcd.chroma4q[0] == 0x20u && lcd.chroma4q[31] == 0x3fu);
-    assert(lcd.enh_en == 1u && lcd.enh8[7] == 10u && lcd.dsi_wrcabc == 0u);
+    uint8_t old_v1[712];
+    memset(old_v1, 0, sizeof(old_v1));
+    put32(old_v1 + 0u, 0x324C4344u);
+    put32(old_v1 + 4u, 1u);
+    put32(old_v1 + 8u, 712u);
+    put32(old_v1 + 12u, crc32_ieee(old_v1 + 16u, sizeof(old_v1) - 16u));
+    assert(r5_dcal_parse(old_v1, sizeof(old_v1), &lcd, &master) != 0);
 
-    /* 3. Rejection checks: bad CRC, wrong length, bad magic, out-of-range gain/mtx2/gamma */
-    uint8_t bad[DCAL_FILE_SIZE];
-    memcpy(bad, buf, sizeof(bad)); bad[200] ^= 1u;
-    assert(r5_dcal_parse(bad, sizeof(bad), &lcd, &master) != 0);
-    assert(r5_dcal_parse(buf, sizeof(buf) - 1, &lcd, &master) != 0);
-    memcpy(bad, buf, sizeof(bad)); bad[0] = 'X';
-    assert(r5_dcal_parse(bad, sizeof(bad), &lcd, &master) != 0);
-    /* Out-of-range gain = 0 */
-    memcpy(bad, buf, sizeof(bad)); put16_t(bad + 32 + 4, 0u);
-    put32_t(bad + 12, crc32_ieee_test(bad + 16, DCAL_FILE_SIZE - 16));
-    assert(r5_dcal_parse(bad, sizeof(bad), &lcd, &master) != 0);
-    /* Out-of-range mtx2 = 1024 */
-    memcpy(bad, buf, sizeof(bad)); put16_t(bad + 32 + 10, 1024u);
-    put32_t(bad + 12, crc32_ieee_test(bad + 16, DCAL_FILE_SIZE - 16));
-    assert(r5_dcal_parse(bad, sizeof(bad), &lcd, &master) != 0);
-    /* Out-of-range gamma = 2048 */
-    memcpy(bad, buf, sizeof(bad)); put16_t(bad + 32 + 28, 2048u);
-    put32_t(bad + 12, crc32_ieee_test(bad + 16, DCAL_FILE_SIZE - 16));
-    assert(r5_dcal_parse(bad, sizeof(bad), &lcd, &master) != 0);
+    /* Also reject 864-byte file with old DCL2 magic or version 2 */
+    r5_dcal_encode_empty(buf);
+    put32(buf + 0u, 0x324C4344u);
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) != 0);
 
-    /* 4. Optional real DCAL.BIN file check */
-    if (argc > 1) {
-        FILE *f = fopen(argv[1], "rb");
-        assert(f != NULL);
-        uint8_t real[DCAL_FILE_SIZE + 4];
-        size_t n = fread(real, 1, sizeof(real), f);
-        fclose(f);
-        assert(n == DCAL_FILE_SIZE);
-        assert(r5_dcal_parse(real, n, &lcd, &master) == 0);
-        assert(master == 1u && (lcd.flags & DCAL_F_ENABLE) != 0u);
-        printf("REAL_DCAL_OK name=%s flags=0x%x gain=(%u,%u,%u) dsi=0x%02x\n",
-               lcd.name, lcd.flags, lcd.gain_q8[0], lcd.gain_q8[1], lcd.gain_q8[2], lcd.dsi_wrcabc);
-    }
+    r5_dcal_encode_empty(buf);
+    put32(buf + 4u, 2u);
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) != 0);
 
-    puts("DCAL_HOST_TEST PASS");
+    /* 3. Valid DCL3 v3 with VPH CABC custom, CABC sub, and YCC2RGB custom */
+    r5_dcal_encode_empty(buf);
+    put32(buf + 16u, 1u); /* master_enable = 1 */
+    uint8_t *lp = buf + 32u;
+    uint32_t fl = DCAL_F_ENABLE | DCAL_F_CHROMA4Q_BYPASS | DCAL_F_ENH8_BYPASS
+                | DCAL_F_VPH_CABC_CUSTOM | DCAL_F_VPH_CABC_SUB | DCAL_F_YCC2RGB_CUSTOM;
+    put32(lp + 0u, fl);
+    lp[382u] = 0u; /* vph_cabc_en = OFF */
+    lp[383u] = 3u; /* vph_cabc_mode */
+    lp[384u] = 2u; lp[385u] = 15u; lp[386u] = 16u; lp[387u] = 32u;
+    lp[388u] = 0u; /* vph_cabc_sub_en */
+    lp[389u] = 4u; lp[390u] = 5u; lp[391u] = 2u; lp[392u] = 3u;
+    put16(lp + 394u, 320u); /* vph_cabc_sub_thr */
+    const int16_t ym[9] = {256, 256, 256, 0, -48, 475, 403, -120, -12};
+    for (unsigned i = 0; i < 9u; i++) put16(lp + 396u + i * 2u, (uint16_t)ym[i]);
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) == 0);
+    assert(master == 1u && lcd.flags == fl);
+    assert(lcd.vph_cabc_en == 0u && lcd.vph_cabc_mode == 3u && lcd.vph_cabc_p4[1] == 15u);
+    assert(lcd.vph_cabc_sub_en == 0u && lcd.vph_cabc_sub_thr == 320u && lcd.vph_cabc_sub_p4[3] == 3u);
+    assert(lcd.ycc2rgb[8] == -12);
+
+    /* 4. Reject bad CRC, unknown flags, and out-of-range v3 fields */
+    buf[32u + 383u] ^= 1u;
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) != 0);
+    buf[32u + 383u] ^= 1u;
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) == 0);
+
+    put32(lp + 0u, fl | (1u << 16));
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) != 0);
+    put32(lp + 0u, fl);
+
+    lp[382u] = 2u; /* vph_cabc_en > 1 */
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) != 0);
+    lp[382u] = 0u;
+
+    lp[385u] = 64u; /* vph_cabc_p4[1] > 63 */
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) != 0);
+    lp[385u] = 15u;
+
+    put16(lp + 394u, 512u); /* vph_cabc_sub_thr > 511 */
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) != 0);
+    put16(lp + 394u, 320u);
+
+    put16(lp + 396u, (uint16_t)(int16_t)1024); /* ycc2rgb > 1023 */
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) != 0);
+    put16(lp + 396u, (uint16_t)(int16_t)256);
+    reseal(buf);
+    assert(r5_dcal_parse(buf, DCAL_FILE_SIZE, &lcd, &master) == 0);
+
+    printf("dcal v3 host tests PASS\n");
     return 0;
 }

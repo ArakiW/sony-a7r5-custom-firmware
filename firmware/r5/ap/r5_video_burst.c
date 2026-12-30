@@ -472,6 +472,15 @@ void r5_vidbst_boot(int cold) {
                 STORE(&g_s1hires_lv, parsed.s1_hires_lv);
                 STORE(&g_rawbit_mode, parsed.raw_bit_mode);
                 STORE(&g_burst_boost, parsed.elec_burst_boost);
+#if defined(R5_MODULAR_BUILD)
+#if !R5_FEAT_S1_HIRES
+                STORE(&g_s1hires_lv, 0u);
+#endif
+#if !R5_FEAT_ESHUTTER_BURST
+                STORE(&g_rawbit_mode, 0u);
+                STORE(&g_burst_boost, 0u);
+#endif
+#endif
                 if (parsed.og_enable != 0u || parsed.dsq_mode != 0u) {
                     /* Auto-clear obsolete 4.18..4.24 OG/DSQ bits in eMMC VIDBST.BIN */
                     STORE(&g_cfg_dirty, 1u);

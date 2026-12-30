@@ -79,13 +79,13 @@ int r5ss_cp_snapshot_make_reply(const u8 *p,u32 n,u32 source,u8 *out){
  if(!p||n<8||p[0]!=R5SS_SNAPSHOT_CLASS||rd32(p+4)!=R5SS_SNAPSHOT_MAGIC)return 0;
  if(!out)return -1;
  u32 op=p[2];
- if(n!=32||source!=R5SS_SNAPSHOT_AP_QUEUE||p[1]!=1||op<1u||op>7u||p[3]!=32||
-    !rd32(p+8)||((op==1u||op==4u||op==6u)&&rd32(p+16))||
-    ((op!=3u&&op!=5u&&op!=7u)&&(rd32(p+20)||rd32(p+24)))||
+ if(n!=32||source!=R5SS_SNAPSHOT_AP_QUEUE||p[1]!=1||op<1u||op>9u||p[3]!=32||
+    !rd32(p+8)||((op==1u||op==4u||op==6u||op==9u)&&rd32(p+16))||
+    ((op!=3u&&op!=5u&&op!=7u&&op!=8u)&&(rd32(p+20)||rd32(p+24)))||
     rd32(p+28)!=r5ss_snapshot_crc(p,n))return -1;
  u32 unbound_ok=0;
- if(op==R5SS_SNAPSHOT_FOCUS_UNBIND)unbound_ok=(u32)r5ss_cp_focus_unbind(p);
- u32 focus_op=(op>=4u);
+ if(op==R5SS_SNAPSHOT_FOCUS_UNBIND||op==R5SS_SNAPSHOT_GAIN_UNBIND)unbound_ok=(u32)r5ss_cp_unbind_op(op,p);
+ u32 focus_op=(op>=4u&&op<=7u);
  u32 kind=focus_op?18u:17u;
  u32 before[R5SS_SNAPSHOT_FIELD_COUNT],after[R5SS_SNAPSHOT_FIELD_COUNT];
  u32 descriptor_before[10] __attribute__((aligned(8)))={0};
@@ -150,16 +150,13 @@ int r5ss_cp_snapshot_make_reply(const u8 *p,u32 n,u32 source,u8 *out){
  for(u32 i=0;i<4;i++)if(before[i]||after[i])rejects|=R5SS_INITIAL_ACTOR;
  for(u32 i=20;i<22;i++)if(before[i]||after[i])rejects|=R5SS_INITIAL_MMIO;
  wr32(out+52,rejects);wr32(out+184,!rejects);wr32(out+188,descriptor_valid);
- if(op==R5SS_SNAPSHOT_GAIN_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND_GAIN_ONLY){
+ if(op==R5SS_SNAPSHOT_GAIN_BIND||op==R5SS_SNAPSHOT_GAIN_BIND_MOVIE||
+    op==R5SS_SNAPSHOT_FOCUS_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND_GAIN_ONLY){
   u32 allowed=ready_before&&ready_after&&descriptor_valid&&!pending_before&&!pending_after;
   for(u32 i=0;i<4;i++)if(before[i]||after[i])allowed=0;
   for(u32 i=20;i<22;i++)if(before[i]||after[i])allowed=0;
-  wr32(out+184,op==R5SS_SNAPSHOT_GAIN_BIND?
-       r5ss_cp_gain_bind(p,descriptor_after,allowed):
-       op==R5SS_SNAPSHOT_FOCUS_BIND?
-       r5ss_cp_focus_bind(p,descriptor_after,allowed):
-       r5ss_cp_focus_bind_gain_only(p,descriptor_after,allowed));
- }else if(op==R5SS_SNAPSHOT_FOCUS_UNBIND){
+  wr32(out+184,(u32)r5ss_cp_bind_op(op,p,descriptor_after,allowed));
+ }else if(op==R5SS_SNAPSHOT_FOCUS_UNBIND||op==R5SS_SNAPSHOT_GAIN_UNBIND){
   wr32(out+184,unbound_ok);
  }
  wr32(out+28,r5ss_snapshot_crc(out,R5SS_SNAPSHOT_REPLY_BYTES));

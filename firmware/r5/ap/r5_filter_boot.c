@@ -15,6 +15,7 @@
 #include "r5_stack_runtime.h"
 #include "r5_fn_pages.h"
 #include "r5_video_burst.h"
+#include "r5_localsend.h"
 extern void *r5_stage411_dlsym(void *,const char *);
 extern int r5_native_fsys_open(const char *,uint32_t,uint64_t *);
 extern int r5_native_fsys_read(uint64_t,void *,uint64_t,uint64_t *);
@@ -60,8 +61,12 @@ void r5_stage411_completed(uint32_t slot) {
 void r5_stage411_media(uint32_t slot,uint32_t status,uint32_t drive) {
     uint32_t value=0x80000000u;
     if(slot>1)return;
+    if(status==0x31u&&(LOAD(&r5_stage411_state.media[slot])&0x40000000u)) {
+        r5sound_media(slot,status,drive);r5_uhdr_media(slot,status,drive);r5_localsend_media(slot,status,drive);
+        return;
+    }
     if(!status&&drive>='A'&&drive<='Z')value|=0x40000000u|drive;
-    STORE(&r5_stage411_state.media[slot],value);r5sound_media(slot,status,drive);r5_uhdr_media(slot,status,drive);
+    STORE(&r5_stage411_state.media[slot],value);r5sound_media(slot,status,drive);r5_uhdr_media(slot,status,drive);r5_localsend_media(slot,status,drive);
 }
 void *r5_stage411_child(void *argument){
     struct r5_stage411_diagnostics *s=argument;struct r5f_index index;
@@ -168,6 +173,13 @@ done:
         /* Wait for internal mount readiness by read-only attempts. Publish is
          * attempted exactly once: uncertain rename/fsync is never blindly retried. */
         {int rc=-1;
+         int lwb_early=0,dcal_early=0;
+         /* On warm wake, already-booted LENSWB/DCAL only re-sync CP IPC without eMMC I/O;
+          * if cold boot failed/interrupted (!boot_done), defer until eMMC mount poll succeeds. */
+         if(!cold){
+             if(r5_lenswb_boot_done()){r5_lenswb_boot(s->media,0u,0);lwb_early=1;}
+             if(r5_dcal_boot_done()){r5_dcal_boot(s->media,0u,0);dcal_early=1;}
+         }
          if(now_ms(clock,&start))goto complete;last=start;
          for(poll=0;poll<151;poll++){
              if(!within(clock,start,&last,15000u))goto complete;
@@ -175,7 +187,13 @@ done:
              if(poll==150||sleep(&delay,0))goto complete;
          }
          /* Decouple LENSWB, DCAL, FN3CFG & VIDBST boot from filter store health. */
-         {uint32_t lwb_req=0u;for(slot=0;slot<2u;slot++){uint32_t st=LOAD(&s->scan.initial_status[slot]);if(st-1u<2u)lwb_req|=1u<<slot;}r5_lenswb_boot(s->media,lwb_req,cold);r5_dcal_boot(s->media,lwb_req,cold);r5_fn_boot(s->media,lwb_req,cold);r5_vidbst_boot(cold);}
+         {uint32_t lwb_req=0u;
+          if(cold){for(slot=0;slot<2u;slot++){uint32_t st=LOAD(&s->scan.initial_status[slot]);if(st-1u<2u)lwb_req|=1u<<slot;}}
+          if(!lwb_early)r5_lenswb_boot(s->media,lwb_req,cold);
+          if(!dcal_early)r5_dcal_boot(s->media,lwb_req,cold);
+          r5_fn_boot(s->media,lwb_req,cold);
+          r5_vidbst_boot(cold);
+         }
          if(result==R5_IMPORTED){
              if(r5_filter_store_publish(bytes,used,&index)){
                  result=R5_COMMIT_ERROR;rc=r5_filter_store_index(&index);
@@ -190,6 +208,7 @@ done:
         /* No complete package survives into selection/transport/E4 waits. */
         if(bytes){release(bytes);bytes=0;}
         r5_uhdr_boot();
+        r5_localsend_boot();
         r5_pro_boot();
         r5_stack_boot();
         persisted=r5_filter_store_selection(&selected_filter,0)==R5_IMPORTED;

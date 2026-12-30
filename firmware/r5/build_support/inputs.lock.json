@@ -35,10 +35,6 @@
     "sha256": "a625468fbbd6b0e053e1974a3a0f7e9b9151bc88aaf6261aea21813f9e1f8f46",
     "bytes": 24531968
   },
-  "public_key": {
-    "sha256": "7f65b296987df665da217de514e785f75238e686ddd18952fa425fc47e8c858a",
-    "bytes": 451
-  },
   "sony_public_key": {
     "sha256": "8281413b5607446939613e07d020b2c7d8ee2371349099de56bc8288f7be0a43",
     "bytes": 451

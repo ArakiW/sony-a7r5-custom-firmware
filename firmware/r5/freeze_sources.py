@@ -12,11 +12,13 @@ LOCK = HERE / 'sources.lock.json'
 def inventory():
     rows = {}
     for path in sorted(HERE.rglob('*')):
-        if not path.is_file() or path == LOCK or '__pycache__' in path.parts:
+        if (not path.is_file() or path == LOCK or '__pycache__' in path.parts
+                or path.name in ('.DS_Store', 'Thumbs.db', 'desktop.ini')
+                or path.name.startswith('._')):
             continue
         if path.is_symlink():
             raise ValueError('Source distribution must not contain symlinks: ' + str(path))
-        rows[str(path.relative_to(HERE))] = hashlib.sha256(path.read_bytes()).hexdigest()
+        rows[path.relative_to(HERE).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     return rows
 
 

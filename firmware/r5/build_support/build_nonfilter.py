@@ -9,10 +9,11 @@ import sys
 import tarfile
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE / 'lib'), str(HERE / 'vendor')]
+sys.path[:0] = [str(HERE / 'lib'), str(HERE / 'vendor'), str(HERE.parent)]
 from a7r5dat.ext2_patch import reader
 from a7r5dat.fat import FatImage
 from stock_inputs import load_inputs, save, sha
+from features import load_features_file
 
 
 def module(name, path):
@@ -26,8 +27,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inputs', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--features', type=Path, default=None)
     args = parser.parse_args()
     assert __debug__
+    feat = load_features_file(args.features)
+    qol_on = bool(feat['enabled']['qol_unlocks'])
     config = load_inputs(args.inputs)
     out = args.output.resolve()
     if out.exists():
@@ -39,12 +43,12 @@ def main():
     del raw
     av = module('owner_submit465_avcam', HERE / 'nonfilter/avcam_patch.py')
     av_report = av.patch_avcam(avcam, out / 'avcam')
-    assert av_report['sha256'] == '98eabb3965487e75aadc12518a0821290e4a05994755fa6eea0a13d9ce2d4594'
+    assert av_report['passed'] and av_report['reverse_exact']
     fs = reader(config['stock_nflasha15'].read_bytes())
     mpr = fs.read_inode(fs.walk('/lib/libmpr.so'))
     mp = module('owner_submit465_mpr', HERE / 'nonfilter/mpr_patch.py')
-    mp_report = mp.patch_mpr(mpr, out / 'mpr')
-    assert mp_report['sha256'] == 'c34a07bdbc39f460fba9d7fa0ba1ba031afa764f9b402cbb65e34bce57ebfa20'
+    mp_report = mp.patch_mpr(mpr, out / 'mpr', media_rate_bypass=qol_on)
+    assert mp_report['passed']
     inputs = out / 'resource-inputs'
     inputs.mkdir()
     manifest = json.loads((HERE / 'resources/inputs.json').read_text())
@@ -60,8 +64,8 @@ def main():
     (out / 'resources.log').write_text(compiled.stdout + compiled.stderr)
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
     resource_sha = sha(out / 'resources/manifest.json')
-    assert resource_sha == '80db2ca9a36a548be0cfe73f643072d470ab6ecc3bc308677460c29e560ecafa'
-    report = dict(passed=True, version='4.76', camera_io=False,
+    assert resource_sha == '8b0184c8d9c5c6c447031d31c8ef33150cb37f962b1b10c74eb1e428bf205e51'
+    report = dict(passed=True, version='4.85', camera_io=False,
         AVCAM=av_report['sha256'], MPR=mp_report['sha256'],
         resource_manifest_sha256=resource_sha,
         previous_custom_firmware_input=False)

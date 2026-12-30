@@ -30,6 +30,7 @@ FN_CUSTOM_ICON_SPECS = (
     (0x02001E7F, 'desqueeze', '反挤压显示 (ANAM)'),
     (0x02001E84, 'rec_start', '自定义开始录像音 (REC▶)'),
     (0x02001E85, 'rec_stop',  '自定义停止录像音 (REC■)'),
+    (0x02001E86, 'localsend', 'LocalSend 无线快传 (SEND)'),
 )
 
 FN_CUSTOM_ICON_IDS = tuple(spec[0] for spec in FN_CUSTOM_ICON_SPECS)
@@ -408,6 +409,20 @@ def draw_icon(key):
         # 2 crisp sound wave arcs on right
         c.circle(45, 30, 10.5, thickness=2.1, v=2, start_deg=-48.0, end_deg=48.0)
         c.circle(45, 30, 16.5, thickness=2.1, v=1, start_deg=-52.0, end_deg=52.0)
+
+    elif key == 'localsend':
+        # Wireless LocalSend icon: Wi-Fi arcs on top + bold upward send arrow + "LS" badge
+        c.circle(35, 30, 19.0, thickness=2.2, v=1, start_deg=-138.0, end_deg=-42.0)
+        c.circle(35, 30, 13.0, thickness=2.2, v=2, start_deg=-134.0, end_deg=-46.0)
+        # Upward send arrow shaft + chevron
+        c.rect(33, 22, 4, 14, v=2)
+        c.line(35, 20, 27, 27, r=1.2, v=2)
+        c.line(35, 20, 43, 27, r=1.2, v=2)
+        # Bottom rounded tray + bold "LS"
+        c.box(13, 37, 44, 15, t=2, v=1, round_corners=True)
+        tw = c.text_width('LS', scale=1, gap=3)
+        c.text('LS', (W - tw) // 2, 41, scale=1, gap=3, v=2)
+        c.text('LS', (W - tw) // 2 + 1, 41, scale=1, gap=3, v=2)
 
     else:
         raise ValueError(f'Unknown custom Fn icon key: {key}')

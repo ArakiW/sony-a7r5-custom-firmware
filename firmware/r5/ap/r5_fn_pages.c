@@ -91,13 +91,14 @@ static const uint16_t k_movie_allowed[63] = {
 };
 
 int r5_fn_slot_allowed(uint32_t slot, int is_movie) {
-    if (slot == 0x430u) return 1;
+    if (slot == 0x430u || slot == 0x649u) return 1;
     if (is_movie) {
         if (slot == 0x645u || slot == 0x647u) return 1;
         if (slot >= 0x635u && slot <= 0x644u &&
             slot != 0x636u && slot != 0x637u && slot != 0x639u && slot != 0x63au) return 1;
     } else {
-        if (slot >= 0x635u && slot <= 0x644u) return 1;
+        if (slot == 0x64au) return 1;
+        if (slot >= 0x635u && slot <= 0x644u && slot != 0x636u) return 1;
     }
     if (slot > 0xffffu) return 0;
     const uint16_t *tbl = is_movie ? k_movie_allowed : k_still_allowed;
@@ -264,6 +265,8 @@ int r5_fn_decode_cfg(const uint8_t *in,
         for (unsigned p = 0; p < R5_FN_PAGE_COUNT; p++) {
             for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
                 uint32_t v = get32_le(in + off);
+                /* Seamless Ver. 4.41 upgrade: remap legacy Still 0x636 -> 0x64a (frees Sony MENU_ID_INVALID). */
+                if (v == 0x636u) v = 0x64au;
                 if (!r5_fn_slot_allowed(v, 0)) return -1;
                 tmp_s[p][i] = v;
                 off += 4u;
@@ -292,6 +295,7 @@ int r5_fn_decode_cfg(const uint8_t *in,
         for (unsigned p = 1u; p < R5_FN_PAGE_COUNT; p++) {
             for (unsigned i = 0; i < R5_FN_SLOT_COUNT; i++) {
                 uint32_t v = get32_le(in + off);
+                if (v == 0x636u) v = 0x64au;
                 if (!r5_fn_slot_allowed(v, 0)) return -1;
                 tmp_s[p][i] = v;
                 off += 4u;

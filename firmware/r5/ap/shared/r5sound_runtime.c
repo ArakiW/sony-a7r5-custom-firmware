@@ -32,7 +32,6 @@ extern uint32_t r5ss_native_signals_get(void);
 extern const uint8_t *r5ss_native_beep_table_get(void);
 extern const uint32_t *r5ss_native_still_movie_ptr(void);
 extern const uint32_t *r5ss_native_cont_speed_ptr(void);
-extern void r5ss_native_adf_set_path(const uint32_t *,uint32_t *);
 extern void r5ss_native_sysnd_start_wrap(const void *,uint32_t *);
 extern void r5_ui_native_model_lock(void *);
 extern void r5_ui_native_model_unlock(void *);
@@ -97,7 +96,8 @@ static uint32_t current_cont_speed(void){
  return s;
 }
 int r5sound_burst_watch_active(void){
- return LOAD(&run.published)&&(LOAD(&run.selected)||LOAD(&run.focus_selected));
+ return LOAD(&run.published)&&(LOAD(&run.selected)||LOAD(&run.focus_selected)||
+        LOAD(&run.rec_start_selected)||LOAD(&run.rec_stop_selected));
 }
 unsigned r5sound_volume_get(void){unsigned s=LOAD(&run.step);return s?s:5;}
 unsigned r5sound_revision(void){return LOAD(&run.revision);}
@@ -175,49 +175,51 @@ int r5recstop_request(unsigned i){
  return enqueue_slot(&run.rec_stop_request,&run.rec_stop_queued_request,i+1);
 }
 int r5sound_rec_start_gate(void){
- if(!__atomic_load_n(&run.rec_start_ready,__ATOMIC_ACQUIRE))return 1;
+ if(!LOAD(&run.rec_start_selected))return 1;
+ if(!__atomic_load_n(&run.rec_start_ready,__ATOMIC_ACQUIRE))return 0;
  __atomic_fetch_add(&run.rec_inflight17,1u,__ATOMIC_SEQ_CST);
  if(!__atomic_load_n(&run.rec_start_ready,__ATOMIC_SEQ_CST)){
   __atomic_fetch_sub(&run.rec_inflight17,1u,__ATOMIC_SEQ_CST);
-  return 1;
+  return 0;
  }
  uint32_t silent=r5ss_native_silent_get();
  uint32_t signals=r5ss_native_signals_get();
- uint32_t pst=0u,st=0xeee1u;
+ uint32_t st=0xeee1u;
  if(silent==1u){
-  uint32_t preq[3]={0u,1u,0u};
-  pst=~0u;
-  r5ss_native_adf_set_path(preq,&pst);
   uint32_t local[4]={R5SS_NATIVE_KIND,0u,0x0100u,0u};
   st=~0u;
   r5ss_native_sysnd_start_wrap(local,&st);
+  if(st){
+   (void)r5ss_native_focus_stop18();
+   (void)r5ss_native_stop17_best_effort();
+   st=~0u;
+   r5ss_native_sysnd_start_wrap(local,&st);
+  }
  }
  STORE(&run.rec_diag_kind,R5SS_NATIVE_KIND);
  STORE(&run.rec_diag_st,st);
- STORE(&run.rec_diag_pst,(pst&0xffffu)|((silent&0xffu)<<16)|((signals&0xffu)<<24));
+ STORE(&run.rec_diag_pst,((silent&0xffu)<<16)|((signals&0xffu)<<24));
  __atomic_fetch_add(&run.rec_diag_seq,1u,__ATOMIC_RELEASE);
  r5_session_wake();
  __atomic_fetch_sub(&run.rec_inflight17,1u,__ATOMIC_SEQ_CST);
  return 0;
 }
 int r5sound_rec_stop_gate(void){
- if(!__atomic_load_n(&run.rec_stop_ready,__ATOMIC_ACQUIRE))return 1;
+ if(!LOAD(&run.rec_stop_selected))return 1;
+ if(!__atomic_load_n(&run.rec_stop_ready,__ATOMIC_ACQUIRE))return 0;
  __atomic_fetch_add(&run.rec_inflight18,1u,__ATOMIC_SEQ_CST);
  if(!__atomic_load_n(&run.rec_stop_ready,__ATOMIC_SEQ_CST)){
   __atomic_fetch_sub(&run.rec_inflight18,1u,__ATOMIC_SEQ_CST);
-  return 1;
+  return 0;
  }
  uint32_t silent=r5ss_native_silent_get();
  uint32_t signals=r5ss_native_signals_get();
- uint32_t pst=0u,st=0xeee1u;
+ uint32_t st=0xeee1u;
  if(silent==1u){
-  uint32_t preq[3]={0u,1u,0u};
-  pst=~0u;
-  r5ss_native_adf_set_path(preq,&pst);
   uint32_t local[4]={R5SS_FOCUS_KIND,0u,0x0100u,0u};
   st=~0u;
   r5ss_native_sysnd_start_wrap(local,&st);
-  if(st&&__atomic_load_n(&run.rec_start_ready,__ATOMIC_ACQUIRE)){
+  if(st){
    (void)r5ss_native_stop17_best_effort();
    st=~0u;
    r5ss_native_sysnd_start_wrap(local,&st);
@@ -225,7 +227,7 @@ int r5sound_rec_stop_gate(void){
  }
  STORE(&run.rec_diag_kind,R5SS_FOCUS_KIND);
  STORE(&run.rec_diag_st,st);
- STORE(&run.rec_diag_pst,(pst&0xffffu)|((silent&0xffu)<<16)|((signals&0xffu)<<24));
+ STORE(&run.rec_diag_pst,((silent&0xffu)<<16)|((signals&0xffu)<<24));
  __atomic_fetch_add(&run.rec_diag_seq,1u,__ATOMIC_RELEASE);
  r5_session_wake();
  __atomic_fetch_sub(&run.rec_inflight18,1u,__ATOMIC_SEQ_CST);
@@ -233,7 +235,7 @@ int r5sound_rec_stop_gate(void){
 }
 void r5sound_initial(uint32_t a,uint32_t b){STORE(&run.initial[0],a);STORE(&run.initial[1],b);}
 void r5sound_completed(uint32_t slot){if(slot<2)STORE(&run.completed[slot],1);}
-void r5sound_media(uint32_t slot,uint32_t status,uint32_t drive){if(slot<2)STORE(&run.media[slot],!status&&drive>='A'&&drive<='Z'?0x100u|drive:0);}
+void r5sound_media(uint32_t slot,uint32_t status,uint32_t drive){if(slot<2&&!(status==0x31u&&(LOAD(&run.media[slot])&0x100u)))STORE(&run.media[slot],!status&&drive>='A'&&drive<='Z'?0x100u|drive:0);}
 void r5sound_power(const uint32_t*m){if(m&&(m[0]==0x920143u||m[0]==0x92015au))r5ss_bridge_power();}
 void r5sound_inbound(const uint8_t*p,uint32_t source){
  if(LOAD(&run.hs_burst_suppress)||!LOAD(&run.token)||LOAD(&run.fault)||!r5_session_current())return;
@@ -283,7 +285,7 @@ void r5sound_boot(void){
  struct r5_lut_directory d;r5sound_storage s;int rc=-1;
  unsigned selected=0,fselected=0,rs_sel=0,rp_sel=0;
  if(directory(&d,&s))goto done;
- logit("BUILD_R5S439_BURST_REC",0,0,0,0);
+ logit("BUILD_R5S442_ZEROCONFLICT",0,0,0,0);
  rc=r5sound_catalog_load(&s,&run.catalog,scratch,sizeof scratch);
  if(rc<0){logit("CATALOG_LOAD_FAILED",0,rc,0,0);memset(&run.catalog,0,sizeof run.catalog);}
  if(r5_session_cold_start()){
@@ -515,17 +517,33 @@ static void drain_inactive_request(uint32_t *req_p,uint32_t *q_p,uint32_t *sel_p
  STORE(req_p,next);
  __atomic_add_fetch(&run.revision,1,__ATOMIC_RELEASE);
 }
+static uint32_t rec_start_matches_hw17(void){
+ uint32_t rs=LOAD(&run.rec_start_selected);
+ uint32_t rst=LOAD(&run.rec_start_step)?LOAD(&run.rec_start_step):5u;
+ return rs&&run.hw17_sel==rs&&run.hw17_step==rst&&
+        run.backend.registered&&!run.backend.shutter_pending_bind&&
+        run.backend.shutter_bind_mode!=0u?1u:0u;
+}
+static uint32_t rec_stop_matches_hw18(void){
+ uint32_t rp=LOAD(&run.rec_stop_selected);
+ uint32_t rpt=LOAD(&run.rec_stop_step)?LOAD(&run.rec_stop_step):5u;
+ return rp&&run.hw18_sel==rp&&run.hw18_step==rpt&&
+        run.focus_backend.registered&&!run.focus_backend.focus_pending_bind&&
+        run.focus_backend.focus_bind_mode!=0u?1u:0u;
+}
 static int service_focus(uint32_t epoch,uint32_t cur_movie,uint32_t in_hs_burst){
  if(LOAD(&run.focus_fault))return 0;
  if(run.focus_retry){run.focus_retry--;return 1;}
- uint32_t *req_p=cur_movie?&run.rec_stop_request:&run.focus_request;
- uint32_t *sel_p=cur_movie?&run.rec_stop_selected:&run.focus_selected;
- uint32_t *stp_p=cur_movie?&run.rec_stop_step:&run.focus_step;
- uint32_t *st_p=cur_movie?&run.rec_stop_status:&run.focus_status;
+ uint32_t eff_mv=run.focus_changing?run.focus_changing_is_movie:
+  (cur_movie||(!LOAD(&run.focus_selected)&&!LOAD(&run.focus_request)&&LOAD(&run.rec_stop_selected)))?1u:0u;
+ uint32_t *req_p=eff_mv?&run.rec_stop_request:&run.focus_request;
+ uint32_t *sel_p=eff_mv?&run.rec_stop_selected:&run.focus_selected;
+ uint32_t *stp_p=eff_mv?&run.rec_stop_step:&run.focus_step;
+ uint32_t *st_p=eff_mv?&run.rec_stop_status:&run.focus_status;
  uint32_t request=LOAD(req_p);
  uint32_t want_sel=LOAD(sel_p);
  uint32_t want_step=LOAD(stp_p)?LOAD(stp_p):5u;
- uint32_t want_bind=cur_movie?2u:(in_hs_burst?0u:1u);
+ uint32_t want_bind=eff_mv?2u:(in_hs_burst?0u:1u);
  /* Fast zero-DMM-copy rebind when same PCM is already installed in kind18
   * (e.g. entering/leaving Hi/Hi+ burst, or Still<->Movie sharing same R5S). */
  if(!run.focus_changing&&!request){
@@ -539,7 +557,7 @@ static int service_focus(uint32_t epoch,uint32_t cur_movie,uint32_t in_hs_burst)
      if(!r5ss_native_focus_unbind18(&p18,&idle)){
       if(p18&1u)(void)r5ss_native_focus_stop18();
       run.focus_backend.focus_bind_mode=0u;run.focus_backend.focus_unbound=1u;
-      run.hw18_is_movie=cur_movie;
+      run.hw18_is_movie=eff_mv;
       logit("BURST_FOCUS_NATIVE",0,0,0,0);
      }
      return 0;
@@ -548,18 +566,18 @@ static int service_focus(uint32_t epoch,uint32_t cur_movie,uint32_t in_hs_burst)
     if(brc>0)return 1;
     if(brc==0){
      run.focus_backend.focus_bind_mode=want_bind;run.focus_backend.focus_unbound=0u;
-     run.hw18_is_movie=cur_movie;
-     __atomic_store_n(&run.rec_stop_ready,(cur_movie&&want_bind==2u)?1u:0u,__ATOMIC_SEQ_CST);
-     logit(cur_movie?"RECSP_BIND_OK":"FOCUS_REBIND_OK",r5sound_name(want_sel),0,&want_bind,1);
+     run.hw18_is_movie=eff_mv;
+     __atomic_store_n(&run.rec_stop_ready,rec_stop_matches_hw18(),__ATOMIC_SEQ_CST);
+     logit(eff_mv?"RECSP_BIND_OK":"FOCUS_REBIND_OK",r5sound_name(want_sel),0,&want_bind,1);
     }
     return 0;
    }
-   run.hw18_is_movie=cur_movie;
-   __atomic_store_n(&run.rec_stop_ready,(cur_movie&&want_bind==2u)?1u:0u,__ATOMIC_SEQ_CST);
+   run.hw18_is_movie=eff_mv;
+   __atomic_store_n(&run.rec_stop_ready,rec_stop_matches_hw18(),__ATOMIC_SEQ_CST);
    return 0;
   }
   if(!want_sel&&!run.hw18_sel&&!run.focus_backend.registered&&!run.focus_backend.cp_owned){
-   run.hw18_is_movie=cur_movie;
+   run.hw18_is_movie=eff_mv;
    __atomic_store_n(&run.rec_stop_ready,0u,__ATOMIC_SEQ_CST);
    return 0;
   }
@@ -571,16 +589,16 @@ static int service_focus(uint32_t epoch,uint32_t cur_movie,uint32_t in_hs_burst)
    run.focus_volume_request=!!(request&0x100u);
    run.focus_desired=run.focus_volume_request?want_sel:(request-1u);
    run.focus_target_step=run.focus_volume_request?(request&255u):want_step;
-   run.focus_changing_is_movie=cur_movie;run.focus_changing_from_swap=0u;run.focus_restoring=0u;
+   run.focus_changing_is_movie=eff_mv;run.focus_changing_from_swap=0u;run.focus_restoring=0u;
   }else{
    run.focus_volume_request=0u;
    run.focus_desired=want_sel;
    run.focus_target_step=want_step;
-   run.focus_changing_is_movie=cur_movie;run.focus_changing_from_swap=1u;run.focus_restoring=1u;
+   run.focus_changing_is_movie=eff_mv;run.focus_changing_from_swap=1u;run.focus_restoring=1u;
   }
   run.focus_changing=1;run.focus_attempts=run.focus_persisted=run.focus_busy_ticks=0;
   STORE(st_p,run.focus_desired?S_LOADING:S_OFF);
-  logit(cur_movie?"RECSP_SELECT_BEGIN":"FOCUS_SELECT_BEGIN",run.focus_desired?r5sound_name(run.focus_desired):0,0,&run.focus_desired,1);
+  logit(eff_mv?"RECSP_SELECT_BEGIN":"FOCUS_SELECT_BEGIN",run.focus_desired?r5sound_name(run.focus_desired):0,0,&run.focus_desired,1);
  }
  uint32_t active_mv=run.focus_changing_is_movie;
  uint32_t *asel_p=active_mv?&run.rec_stop_selected:&run.focus_selected;
@@ -626,7 +644,7 @@ static int service_focus(uint32_t epoch,uint32_t cur_movie,uint32_t in_hs_burst)
  run.free(run.focus_audio);run.focus_audio=0;run.focus_backend.encoded=0;
  STORE(asel_p,run.focus_desired);
  run.hw18_sel=run.focus_desired;run.hw18_step=run.focus_volume;run.hw18_is_movie=active_mv;
- __atomic_store_n(&run.rec_stop_ready,(active_mv&&cur_movie&&install_bind==2u)?1u:0u,__ATOMIC_SEQ_CST);
+ __atomic_store_n(&run.rec_stop_ready,rec_stop_matches_hw18(),__ATOMIC_SEQ_CST);
  uint32_t applied[2]={run.focus_generation,run.focus_volume};logit(active_mv?"RECSP_BIND_OK":"FOCUS_BIND_OK",r5sound_name(run.focus_desired),0,applied,2);
  end_focus_request(S_ACTIVE,0);
  return 1;
@@ -698,18 +716,52 @@ int r5sound_service(void){
  if(!LOAD(&run.fault)){
   if(run.retry){run.retry--;busy_cadence=1;}
   else{
-   uint32_t *req_p=cur_movie?&run.rec_start_request:&run.request;
-   uint32_t *sel_p=cur_movie?&run.rec_start_selected:&run.selected;
-   uint32_t *stp_p=cur_movie?&run.rec_start_step:&run.step;
-   uint32_t *st_p=cur_movie?&run.rec_start_status:&run.status;
+   uint32_t eff17_mv=run.changing?run.changing_is_movie:
+    (cur_movie||(!LOAD(&run.selected)&&!LOAD(&run.request)&&LOAD(&run.rec_start_selected)))?1u:0u;
+   uint32_t *req_p=eff17_mv?&run.rec_start_request:&run.request;
+   uint32_t *sel_p=eff17_mv?&run.rec_start_selected:&run.selected;
+   uint32_t *stp_p=eff17_mv?&run.rec_start_step:&run.step;
+   uint32_t *st_p=eff17_mv?&run.rec_start_status:&run.status;
    uint32_t request=LOAD(req_p);
    uint32_t want_sel=LOAD(sel_p);
    uint32_t want_step=LOAD(stp_p)?LOAD(stp_p):5u;
+   uint32_t want17_bind=eff17_mv?2u:(in_hs_burst?0u:1u);
+   /* Fast zero-DMM-copy rebind when same PCM is already installed in kind17
+    * (e.g. entering/leaving Hi/Hi+ burst, or Still<->Movie sharing same R5S). */
+   if(!run.changing&&!request&&want_sel&&run.hw17_sel==want_sel&&run.hw17_step==want_step&&
+      run.backend.registered&&!run.backend.shutter_pending_bind&&
+      run.backend.shutter_bind_mode!=want17_bind){
+    busy_cadence=1;
+    __atomic_store_n(&run.rec_start_ready,0u,__ATOMIC_SEQ_CST);
+    if(__atomic_load_n(&run.rec_inflight17,__ATOMIC_SEQ_CST))goto do_focus;
+    if(r5ss_configure(&run.scheduler,0,0))goto do_focus;
+    if(r5ss_bridge_active()){
+     r5ss_ops ops=r5ss_backend_ops(&run.backend);
+     int rc=r5ss_tick(&run.scheduler,&ops);
+     if(rc<0){diagnostic("PLAY_FAILED",rc);run.changing_is_movie=0u;end_request(S_PLAY_ERROR,1);}
+     goto do_focus;
+    }
+    if(want17_bind==0u){
+     if(!r5ss_native_gain_unbind17()){
+      run.backend.shutter_bind_mode=0u;run.hw17_is_movie=eff17_mv;
+      logit("BURST_SHUTTER_UNBIND",0,0,0,0);
+     }
+     goto do_focus;
+    }
+    int brc=r5ss_native_gain_bind17_mode(run.backend.cp.physical,run.backend.installed_bytes,want17_bind==2u);
+    if(brc==0){
+     run.backend.shutter_bind_mode=want17_bind;run.hw17_is_movie=eff17_mv;
+     run.backend.rec_mode_used=(want17_bind==2u)?1u:0u;
+     __atomic_store_n(&run.rec_start_ready,rec_start_matches_hw17(),__ATOMIC_SEQ_CST);
+     logit(eff17_mv?"RECST_REBIND_OK":"SHUTTER_REBIND_OK",r5sound_name(want_sel),0,&want17_bind,1);
+    }
+    goto do_focus;
+   }
    int need_hw_sync=!run.changing&&!request&&(
     (want_sel&&(run.hw17_sel!=want_sel||run.hw17_step!=want_step||!run.backend.registered||run.backend.shutter_pending_bind))||
     (!want_sel&&(run.hw17_sel||run.backend.registered||run.backend.cp_owned)));
    r5ss_native_policy policy={0};
-   if(!cur_movie&&(request||want_sel)&&r5ss_native_gate(&policy)){
+   if(!eff17_mv&&(request||want_sel)&&r5ss_native_gate(&policy)){
     logit("POLICY_FAILED",0,-1,0,0);run.changing_is_movie=0u;end_request(S_POLICY,LOAD(&run.token)!=0);
    }else if(run.changing||request||need_hw_sync){
     busy_cadence=1;
@@ -721,19 +773,20 @@ int r5sound_service(void){
       run.volume_request=!!(request&0x100u);
       run.desired=run.volume_request?want_sel:(request-1u);
       run.target_step=run.volume_request?(request&255u):want_step;
-      run.changing_is_movie=cur_movie;run.changing_from_swap=0u;run.restoring=0u;
+      run.changing_is_movie=eff17_mv;run.changing_from_swap=0u;run.restoring=0u;
      }else{
       run.volume_request=0u;run.desired=want_sel;run.target_step=want_step;
-      run.changing_is_movie=cur_movie;run.changing_from_swap=1u;run.restoring=1u;
+      run.changing_is_movie=eff17_mv;run.changing_from_swap=1u;run.restoring=1u;
      }
      run.changing=1;run.attempts=run.persisted=run.shutter_busy_ticks=0;
      STORE(st_p,run.desired?S_LOADING:S_OFF);
-     logit(cur_movie?"RECST_SELECT_BEGIN":"SELECT_BEGIN",run.desired?r5sound_name(run.desired):0,0,&run.desired,1);
+     logit(eff17_mv?"RECST_SELECT_BEGIN":"SELECT_BEGIN",run.desired?r5sound_name(run.desired):0,0,&run.desired,1);
     }
     uint32_t active_mv=run.changing_is_movie;
     uint32_t *asel_p=active_mv?&run.rec_start_selected:&run.selected;
     uint32_t *astp_p=active_mv?&run.rec_start_step:&run.step;
     unsigned cfg_slot=active_mv?CFG_RECSTART:CFG_SHUTTER;
+    uint32_t install_bind=active_mv?2u:(in_hs_burst?0u:1u);
     if(run.desired&&!LOAD(&run.token)){
      if(!run.bridge_bound){if(r5ss_bridge_bind_epoch(epoch))return 1;run.bridge_bound=1;}
      uint32_t token=0;int rc=r5ss_native_first_owner17(&token);
@@ -769,7 +822,7 @@ int r5sound_service(void){
      if(rc){diagnostic("STAGE_FAILED",rc);end_request(S_REGISTER,0);goto do_focus;}
      if(!run.restoring&&run.volume_request)STORE(astp_p,run.target_step);
     }
-    int rc=r5ss_backend_install(&run.backend,run.generation);
+    int rc=r5ss_backend_install_mode(&run.backend,run.generation,install_bind);
     if(rc>0){if(++run.shutter_busy_ticks==50u)diagnostic("SHUTTER_INSTALL_BUSY",rc);goto do_focus;}
     if(rc<0){diagnostic("REGISTER_FAILED",rc);end_request(S_REGISTER,1);goto do_focus;}
     logit(active_mv?"RECST_REGISTER_OK":"REGISTER_OK",r5sound_name(run.desired),0,&run.backend.installed_bytes,1);
@@ -778,17 +831,17 @@ int r5sound_service(void){
     STORE(asel_p,run.desired);
     run.hw17_sel=run.desired;run.hw17_step=run.volume;run.hw17_is_movie=active_mv;
     run.backend.rec_mode_used=active_mv?1u:0u;
-    __atomic_store_n(&run.rec_start_ready,(active_mv&&cur_movie)?1u:0u,__ATOMIC_SEQ_CST);
+    __atomic_store_n(&run.rec_start_ready,rec_start_matches_hw17(),__ATOMIC_SEQ_CST);
     uint32_t applied[2]={run.generation,run.volume};logit(active_mv?"RECST_BIND_OK":"GAIN_BIND_OK",r5sound_name(run.desired),0,applied,2);
     end_request(S_ACTIVE,0);
-   }else if(cur_movie){
+   }else if(eff17_mv){
     run.hw17_is_movie=1u;
     (void)r5ss_configure(&run.scheduler,0,0);
     run.backend.rec_mode_used=(want_sel&&run.backend.registered)?1u:0u;
-    __atomic_store_n(&run.rec_start_ready,(want_sel&&run.backend.registered&&!run.backend.shutter_pending_bind)?1u:0u,__ATOMIC_SEQ_CST);
+    __atomic_store_n(&run.rec_start_ready,rec_start_matches_hw17(),__ATOMIC_SEQ_CST);
    }else if(want_sel){
     run.hw17_is_movie=0u;
-    __atomic_store_n(&run.rec_start_ready,0u,__ATOMIC_SEQ_CST);
+    __atomic_store_n(&run.rec_start_ready,rec_start_matches_hw17(),__ATOMIC_SEQ_CST);
     if(in_hs_burst){
      /* Drop any queued custom exposure immediately so native fast burst sound plays cleanly. */
      STORE(&run.scheduler.consumed,LOAD(&run.scheduler.serial));

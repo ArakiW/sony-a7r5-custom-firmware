@@ -30,14 +30,20 @@ int main(void) {
     assert(!r5_fn_slot_allowed(0x1e9u, 0) && r5_fn_slot_allowed(0x1e9u, 1)); /* SelectLUT Movie-only */
     assert(!r5_fn_slot_allowed(0x429u, 0) && r5_fn_slot_allowed(0x429u, 1)); /* DisplayLUT Movie-only */
     for (uint32_t m = 0x635u; m <= 0x644u; m++) {
+        if (m == 0x636u) {
+            assert(!r5_fn_slot_allowed(m, 0) && !r5_fn_slot_allowed(m, 1));
+            continue;
+        }
         assert(r5_fn_slot_allowed(m, 0));
-        int still_only_sound = (m == 0x636u || m == 0x637u || m == 0x639u || m == 0x63au);
+        int still_only_sound = (m == 0x637u || m == 0x639u || m == 0x63au);
         assert(r5_fn_slot_allowed(m, 1) == !still_only_sound);
     }
+    assert(r5_fn_slot_allowed(0x64au, 0) && !r5_fn_slot_allowed(0x64au, 1)); /* Custom Shutter Still-only */
     assert(!r5_fn_slot_allowed(0x645u, 0) && r5_fn_slot_allowed(0x645u, 1));  /* REC Start Movie-only */
     assert(!r5_fn_slot_allowed(0x646u, 0) && !r5_fn_slot_allowed(0x646u, 1)); /* volume submenu */
     assert(!r5_fn_slot_allowed(0x647u, 0) && r5_fn_slot_allowed(0x647u, 1));  /* REC Stop Movie-only */
     assert(!r5_fn_slot_allowed(0x648u, 0) && !r5_fn_slot_allowed(0x648u, 1)); /* volume submenu */
+    assert(r5_fn_slot_allowed(0x649u, 0) && r5_fn_slot_allowed(0x649u, 1));   /* LocalSend Still+Movie */
     assert(!r5_fn_slot_allowed(0x000u, 0) && !r5_fn_slot_allowed(0x000u, 1));
     assert(!r5_fn_slot_allowed(0x123u, 0) && !r5_fn_slot_allowed(0x999u, 1));
     assert(r5_fn_slot_allowed(0x430u, 0) && r5_fn_slot_allowed(0x430u, 1));
@@ -92,13 +98,14 @@ int main(void) {
         r5_fn_encode_cfg(0u, 1u, bad_s, bad_m, raw);
         assert(r5_fn_decode_cfg(raw, sizeof(raw), &op, &of, still_p, movie_p) != 0);
 
-        /* Legacy Movie 0x636 / 0x639 slots auto-migrate cleanly to 0x645 / 0x647 */
+        /* Legacy Still 0x636 auto-migrates to 0x64a; legacy Movie 0x636 / 0x639 auto-migrate to 0x645 / 0x647 */
         r5_fn_default_pages(bad_s, bad_m);
+        bad_s[1][2] = 0x636u;
         bad_m[1][1] = 0x636u;
         bad_m[1][11] = 0x639u;
         r5_fn_encode_cfg(0u, 1u, bad_s, bad_m, raw);
         assert(r5_fn_decode_cfg(raw, sizeof(raw), &op, &of, still_p, movie_p) == 0);
-        assert(movie_p[1][1] == 0x645u && movie_p[1][11] == 0x647u);
+        assert(still_p[1][2] == 0x64au && movie_p[1][1] == 0x645u && movie_p[1][11] == 0x647u);
     }
 
     /* 4. Swipe state machine tests */

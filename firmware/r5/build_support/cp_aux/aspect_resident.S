@@ -17,8 +17,7 @@ aspect_resident_dispatch:
  // Retire all private IDs before exact native fallback; never reuse stale IDs.
  ldr r0,=0x1a39498
  movw r1,#512
- ldr r2,=0x5f58b0
- blx r2
+ bl clear
  ldr r0,[sp,#28]
  uxth r0,r0
  adr r1,table
@@ -29,8 +28,6 @@ find:
  bne find
  ldrh r4,[r2,#-2]
  add r4,r1
- // Local .thumb_func differences already carry bit0; set it, never add it.
- orr r4,r4,#1
  b restore
 good:
  ldr r4,=aspect_module_dispatch
@@ -74,14 +71,19 @@ pool_reset:
  str r2,[r0]
  bx lr
 .balign 4
+.thumb_func
 memcopy:
  ldr pc,=0x5f51bc
+.thumb_func
 clear:
  ldr pc,=0x5f58b0
+.thumb_func
 dimensions:
  b.w native_dimensions
+.thumb_func
 pool_release:
  b.w native_pool_release
+.thumb_func
 raw_exif:
  b.w native_raw_exif
 .ltorg

@@ -19,6 +19,10 @@ extern const unsigned char r5_native_menu_template[0xc0];
 extern const unsigned char r5_native_row_template[0x80];
 extern void r5_native_menu_insert(void *, const void *, const void *);
 extern void r5_native_row_insert(void *, const void *, const void *);
+#elif defined(R5_STACK_SIM_TEST)
+extern int r5_native_fsys_mkdir(const char *);
+extern int r5_native_fsys_remove(const char *);
+extern int r5_native_fsys_rename(const char *, const char *);
 #endif
 
 #define LOAD(p)      __atomic_load_n((p), __ATOMIC_ACQUIRE)
@@ -73,14 +77,31 @@ int r5_stack_decode_cfg(const uint8_t in[16], uint32_t *fs_mode, uint32_t *ps_mo
  return 0;
 }
 
-#ifndef R5_STACK_HOST_TEST
-
-static uint32_t g_fs_mode;
-static uint32_t g_ps_mode;
-static uint32_t g_cfg_dirty;
-static uint32_t g_boot_done;
-static uint32_t g_fs_rev, g_fs_gui_rev;
-static uint32_t g_ps_rev, g_ps_gui_rev;
+/* ---------------- Safe File Copy Helper (Strict read/write/flush/close checks) ---------------- */
+int r5_stack_copy_file_io(const r5_uhdr_io *io, const char *src_path, const char *dst_path) {
+ if (!io || !src_path || !dst_path) return -1;
+ uint64_t fin = 0, fout = 0;
+ uint8_t *buf = (uint8_t *)io->alloc(io->ctx, 65536u);
+ if (!buf) return -1;
+ int rc = -1;
+ if (!io->open_ro(io->ctx, src_path, &fin)) {
+  if (!io->open_wo(io->ctx, dst_path, &fout)) {
+   rc = 0;
+   for (;;) {
+    uint64_t got = 0;
+    if (io->read(io->ctx, fin, buf, 65536u, &got)) { rc = -1; break; }
+    if (!got) break;
+    if (io->write(io->ctx, fout, buf, got)) { rc = -1; break; }
+   }
+   int flush_rc = (!rc && io->flush) ? io->flush(io->ctx, fout) : 0;
+   int close_out_rc = io->close(io->ctx, fout);
+   if (flush_rc != 0 || close_out_rc != 0) rc = -1;
+  }
+  (void)io->close(io->ctx, fin);
+ }
+ io->free(io->ctx, buf);
+ return rc;
+}
 
 static void copy_str_s(char *dst, const char *src, unsigned max_len) {
  unsigned i = 0;
@@ -107,6 +128,22 @@ static void build_prefixed_name(char *dst, const char *prefix, const char *fname
  while (*ext) *p++ = *ext++;
  *p = 0;
 }
+static void build_prefixed_full(char *dst, const char *prefix, const char *fname, unsigned cap) {
+ unsigned i = 0;
+ while (prefix && *prefix && i + 1u < cap) dst[i++] = *prefix++;
+ while (fname && *fname && i + 1u < cap) dst[i++] = *fname++;
+ dst[i] = 0;
+}
+
+static uint32_t g_fs_mode;
+static uint32_t g_ps_mode;
+
+#ifndef R5_STACK_HOST_TEST
+
+static uint32_t g_cfg_dirty;
+static uint32_t g_boot_done;
+static uint32_t g_fs_rev, g_fs_gui_rev;
+static uint32_t g_ps_rev, g_ps_gui_rev;
 
 /* ---------------- Native Menus (0x63f, 0x640) ---------------- */
 struct stack_pair { uint64_t key; const void *pointer; };
@@ -301,7 +338,7 @@ const char *r5_stack_menu_text(unsigned id) {
    if (((sig >> 8) & 0xffu) != 10u) return "[已锁定] 请先将上方「驱动模式」设为「对焦包围」且格式含JPG";
    return "[已锁定] 当前格式不含JPG，请将「文件格式」设为JPG或RAW+JPG";
   }
-  return "[已就绪] 柔和/标准/锐利三档景深过渡可调；配合对焦包围步长(1~10)停手1.6秒合成";
+  return "[已就绪] 柔和/标准/锐利三档可调；对焦包围单组上限48张，停手2.6秒合成";
  }
 
  if (id == R5_PXSHIFT_TITLE_RESOURCE) return "多帧高像素合成";
@@ -380,6 +417,14 @@ void r5_stack_boot(void) {
   __atomic_fetch_add(&g_fs_rev, 1u, __ATOMIC_RELEASE);
   __atomic_fetch_add(&g_ps_rev, 1u, __ATOMIC_RELEASE);
  }
+#if defined(R5_MODULAR_BUILD)
+#if !R5_FEAT_FOCUS_STACK
+ STORE(&g_fs_mode, 0u);
+#endif
+#if !R5_FEAT_PIXEL_SHIFT
+ STORE(&g_ps_mode, 0u);
+#endif
+#endif
  STORE(&g_boot_done, 1u);
 }
 
@@ -395,33 +440,70 @@ uint32_t r5_stack_fstack_mode(void) { return LOAD(&g_fs_mode); }
 uint32_t r5_stack_pxshift_mode(void) { return LOAD(&g_ps_mode); }
 int r5_stack_any_enabled(void) { return LOAD(&g_fs_mode) != 0u || LOAD(&g_ps_mode) != 0u; }
 
-/* ---------------- Safe File Copy Helper (for Album-View Backup/Swap) ---------------- */
-static int copy_file_io(const r5_uhdr_io *io, const char *src_path, const char *dst_path) {
- uint64_t fin = 0, fout = 0;
- uint8_t *buf = (uint8_t *)io->alloc(io->ctx, 65536u);
- if (!buf) return -1;
- int rc = -1;
- if (!io->open_ro(io->ctx, src_path, &fin)) {
-  if (!io->open_wo(io->ctx, dst_path, &fout)) {
-   rc = 0;
-   for (;;) {
-    uint64_t got = 0;
-    if (io->read(io->ctx, fin, buf, 65536u, &got)) { rc = -1; break; }
-    if (!got) break;
-    if (io->write(io->ctx, fout, buf, got)) { rc = -1; break; }
-   }
-   if (!rc && io->flush) (void)io->flush(io->ctx, fout);
-   io->close(io->ctx, fout);
-  }
-  io->close(io->ctx, fin);
+#endif /* !R5_STACK_HOST_TEST (menu/eMMC block) */
+
+#if !defined(R5_STACK_HOST_TEST) || defined(R5_STACK_SIM_TEST)
+#ifdef R5_STACK_SIM_TEST
+void r5_stack_sim_set_modes(uint32_t fs_mode, uint32_t ps_mode) {
+ STORE(&g_fs_mode, fs_mode);
+ STORE(&g_ps_mode, ps_mode);
+}
+#endif
+
+/* Safe atomic same-dir swap for Album-View modes (Pixel Shift & Focus Stack):
+ *  1) Backup original into <folder>/ORIG_<name> (strict flush+close)
+ *  2) Copy synthesized JPEG into DCIM/<dir>/<swp_name> (strict flush+close)
+ *  3) Rename original -> non-colliding _XB0_<jname> (never unlink original first!)
+ *  4) Rename swp -> <jname>; remove _XB0_ ONLY on success, restore on failure. */
+static int safe_album_swap(char drv, const char *dname, const char *orig_path,
+                           const char *orig_jname, const char *src_synth,
+                           const char *bak_path, const char *swp_name,
+                           const char *bak_pfx0, const char *bak_pfx1,
+                           const r5_uhdr_io *io) {
+ if (!drv || !dname || !dname[0] || !orig_path || !orig_jname || !orig_jname[0] ||
+     !src_synth || !bak_path || !swp_name || !io) return -1;
+ /* Guard against cross-card mixup: orig_path MUST live on drv! */
+ if (orig_path[0] != drv || orig_path[1] != ':') return -2;
+
+ char p_swp[64], bk_name[32], p_bk[64];
+ build_path3_s(p_swp, drv, "DCIM", dname, swp_name);
+ (void)r5_native_fsys_remove(p_swp);
+
+ if (r5_stack_copy_file_io(io, orig_path, bak_path) != 0) {
+  return -3; /* Backup failed (incl. flush/close); keep original untouched */
  }
- io->free(io->ctx, buf);
- return rc;
+ if (r5_stack_copy_file_io(io, src_synth, p_swp) != 0) {
+  (void)r5_native_fsys_remove(p_swp);
+  return -4;
+ }
+
+ build_prefixed_full(bk_name, bak_pfx0, orig_jname, sizeof(bk_name));
+ build_path3_s(p_bk, drv, "DCIM", dname, bk_name);
+ if (r5_native_fsys_rename(orig_path, bk_name) != 0) {
+  build_prefixed_full(bk_name, bak_pfx1, orig_jname, sizeof(bk_name));
+  build_path3_s(p_bk, drv, "DCIM", dname, bk_name);
+  if (r5_native_fsys_rename(orig_path, bk_name) != 0) {
+   (void)r5_native_fsys_remove(p_swp);
+   return -5; /* Original still intact */
+  }
+ }
+
+ if (r5_native_fsys_rename(p_swp, orig_jname) == 0) {
+  (void)r5_native_fsys_remove(p_bk);
+  return 0;
+ }
+ /* Swap failed: try restoring original from p_bk -> orig_jname */
+ if (r5_native_fsys_rename(p_bk, orig_jname) == 0) {
+  (void)r5_native_fsys_remove(p_swp);
+ }
+ /* If restore also failed, keep both p_bk and p_swp (plus bak_path) recoverable! */
+ return -6;
 }
 
 /* ---------------- Pixel Shift Auto-Collector (4-Shot / 16-Shot) ---------------- */
 static uint32_t g_ps_group_id;
 static uint8_t  g_ps_total;
+static char     g_ps_drv;
 static uint32_t g_ps_mask;
 static uint32_t g_ps_last_ms;
 static char     g_ps_paths[R5_PXSHIFT_MAX_FRAMES][64];
@@ -432,9 +514,11 @@ static char     g_ps_last_jname[16];
 
 /* ---------------- Focus Stacking Auto-Collector (Up to 48 Shots) ---------------- */
 static uint32_t g_fs_cnt;
+static uint32_t g_fs_dropped;
 static uint32_t g_fs_w, g_fs_h;
 static uint32_t g_fs_last_ms;
 static uint32_t g_fs_any_seq;
+static char     g_fs_drv;
 static char     g_fs_dir[16];
 static char     g_fs_last_jname[16];
 static char     g_fs_paths[R5_FSTACK_MAX_FRAMES][64];
@@ -445,11 +529,15 @@ int r5_stack_collecting_active(uint32_t now_ms) {
  return 0;
 }
 
+char r5_stack_fstack_active_drv(void) {
+ return (g_fs_cnt > 0u) ? g_fs_drv : 0;
+}
+
 void r5_stack_reset_session(void) {
- g_ps_group_id = 0; g_ps_total = 0; g_ps_mask = 0; g_ps_last_ms = 0;
+ g_ps_group_id = 0; g_ps_total = 0; g_ps_drv = 0; g_ps_mask = 0; g_ps_last_ms = 0;
  g_ps_last_dir[0] = 0; g_ps_last_aname[0] = 0; g_ps_last_jpg[0] = 0; g_ps_last_jname[0] = 0;
- g_fs_cnt = 0; g_fs_w = 0; g_fs_h = 0; g_fs_last_ms = 0; g_fs_any_seq = 0;
- g_fs_dir[0] = 0; g_fs_last_jname[0] = 0;
+ g_fs_cnt = 0; g_fs_dropped = 0; g_fs_w = 0; g_fs_h = 0; g_fs_last_ms = 0; g_fs_any_seq = 0;
+ g_fs_drv = 0; g_fs_dir[0] = 0; g_fs_last_jname[0] = 0;
 }
 
 int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
@@ -465,9 +553,20 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
   return 0;
  }
 
+ /* Dual-card guard: if this exact Pixel Shift group is already being collected on another slot,
+  * claim it (skip UHDR) without mixing paths across drives! */
+ if (pm.group_id == g_ps_group_id && g_ps_drv != 0 && drv != g_ps_drv) {
+  if (log_fn) {
+   uint32_t dv[4] = { mode, pm.group_id, (uint32_t)(unsigned char)g_ps_drv, (uint32_t)(unsigned char)drv };
+   (void)log_fn((unsigned)drv, "PXSHIFT_SKIP_DUP", aname, 0, dv, 4);
+  }
+  return 1;
+ }
+
  if (pm.group_id != g_ps_group_id || pm.total_shots != g_ps_total) {
   g_ps_group_id = pm.group_id;
   g_ps_total    = pm.total_shots;
+  g_ps_drv      = drv;
   g_ps_mask     = 0u;
   g_ps_last_jpg[0] = 0;
   g_ps_last_jname[0] = 0;
@@ -482,7 +581,7 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
  g_ps_last_ms = now_ms;
  copy_str_s(g_ps_last_dir, dname, sizeof(g_ps_last_dir));
  copy_str_s(g_ps_last_aname, aname, sizeof(g_ps_last_aname));
- if (paired_jpg_path && paired_jpg_path[0]) {
+ if (paired_jpg_path && paired_jpg_path[0] && paired_jpg_path[0] == drv) {
   copy_str_s(g_ps_last_jpg, paired_jpg_path, sizeof(g_ps_last_jpg));
   build_prefixed_name(g_ps_last_jname, "", aname, ".JPG");
  }
@@ -491,7 +590,8 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
  if (g_ps_mask != want_mask) return 1; /* Still collecting remaining frames */
 
  /* All 4 or 16 frames collected! Select 4/8/12/16-shot synthesis mode and run! */
- char pdir[24]; build_path3_s(pdir, drv, "PXSHIFT", 0, 0);
+ char use_drv = g_ps_drv ? g_ps_drv : drv;
+ char pdir[24]; build_path3_s(pdir, use_drv, "PXSHIFT", 0, 0);
  (void)r5_native_fsys_mkdir(pdir);
 
  uint32_t use_shots = 4u;
@@ -515,10 +615,10 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
  char fn_full[32], fn_61[32], tmp_full[64], fin_full[64], tmp_61[64], fin_61[64];
  build_prefixed_name(fn_full, pfx_full, g_ps_last_aname, ".JPG");
  build_prefixed_name(fn_61,   pfx_61,   g_ps_last_aname, ".JPG");
- build_path3_s(fin_full, drv, "PXSHIFT", fn_full, 0);
- build_path3_s(fin_61,   drv, "PXSHIFT", fn_61, 0);
- build_path3_s(tmp_full, drv, "PXSHIFT", "_PXS.TMP", 0);
- build_path3_s(tmp_61,   drv, "PXSHIFT", "_P61.TMP", 0);
+ build_path3_s(fin_full, use_drv, "PXSHIFT", fn_full, 0);
+ build_path3_s(fin_61,   use_drv, "PXSHIFT", fn_61, 0);
+ build_path3_s(tmp_full, use_drv, "PXSHIFT", "_PXS.TMP", 0);
+ build_path3_s(tmp_61,   use_drv, "PXSHIFT", "_P61.TMP", 0);
  (void)r5_native_fsys_remove(tmp_full);
  (void)r5_native_fsys_remove(tmp_61);
 
@@ -528,13 +628,10 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
  /* Map Sony 16-shot groups: [0..3]=g1(0,+0.5), [4..7]=g0(0,0), [8..11]=g3(+0.5,+0.5), [12..15]=g2(+0.5,0) */
  const char *ptrs[R5_PXSHIFT_MAX_FRAMES];
  if (use_shots == 4u && pm.total_shots == 16u) {
-  /* Extract unshifted g0 (shots 5..8) when down-selecting 4-shot from a 16-shot burst */
   for (uint32_t i = 0; i < 4u; i++) ptrs[i] = g_ps_paths[4u + i];
  } else if (use_shots == 8u) {
-  /* Symmetric diagonal Quincunx: g0 (shots 5..8) + g3 (shots 9..12) */
   for (uint32_t i = 0; i < 4u; i++) { ptrs[i] = g_ps_paths[4u + i]; ptrs[4u + i] = g_ps_paths[8u + i]; }
  } else if (use_shots == 12u) {
-  /* 3-group super-res: g0 (5..8) + g1 (1..4) + g3 (9..12) */
   for (uint32_t i = 0; i < 4u; i++) {
    ptrs[i] = g_ps_paths[4u + i]; ptrs[4u + i] = g_ps_paths[i]; ptrs[8u + i] = g_ps_paths[8u + i];
   }
@@ -543,8 +640,8 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
  }
 
  if (log_fn) {
-  uint32_t sv[4] = { mode, use_shots, pm.compression, pm.group_id };
-  (void)log_fn((unsigned)drv, "PXSHIFT_START", g_ps_last_aname, 0, sv, 4);
+  uint32_t sv[5] = { mode, use_shots, pm.compression, pm.group_id, (uint32_t)(unsigned char)use_drv };
+  (void)log_fn((unsigned)use_drv, "PXSHIFT_START", g_ps_last_aname, 0, sv, 5);
  }
 
  r5_pxshift_stats st;
@@ -553,74 +650,90 @@ int r5_stack_on_new_arw(char drv, const char *dname, const char *aname,
 
  /* Sony Fsys_Rename(old_full_path, new_basename) requires a same-directory basename as arg2! */
  if (rc == R5_UHDR_OK) {
+  int rn_full = 0, rn_61 = 0;
   if (arg_full) {
    (void)r5_native_fsys_remove(fin_full);
-   if (r5_native_fsys_rename(tmp_full, fn_full)) (void)r5_native_fsys_remove(tmp_full);
+   rn_full = r5_native_fsys_rename(tmp_full, fn_full);
+   if (rn_full != 0) (void)r5_native_fsys_remove(tmp_full);
   }
   if (arg_61) {
    (void)r5_native_fsys_remove(fin_61);
-   if (r5_native_fsys_rename(tmp_61, fn_61)) (void)r5_native_fsys_remove(tmp_61);
+   rn_61 = r5_native_fsys_rename(tmp_61, fn_61);
+   if (rn_61 != 0) (void)r5_native_fsys_remove(tmp_61);
   }
-  /* Album-view swap: safely backup paired JPG and atomic same-dir swap 61MP photo into DCIM slot */
-  if (do_album && g_ps_last_jpg[0] && g_ps_last_dir[0] && g_ps_last_jname[0]) {
+  int src61_ok = arg_61 ? (rn_61 == 0) : (rn_full == 0);
+  int swap_rc = 0;
+  /* Album-view swap: ONLY when required output saved AND paired JPG lives on same drive */
+  if (do_album && src61_ok && g_ps_last_jpg[0] && g_ps_last_dir[0] && g_ps_last_jname[0]) {
    const char *src61 = arg_61 ? fin_61 : fin_full;
-   char fn_bak[32], p_bak[64], p_swp[64];
+   char fn_bak[32], p_bak[64];
    build_prefixed_name(fn_bak, "ORIG_", g_ps_last_aname, ".JPG");
-   build_path3_s(p_bak, drv, "PXSHIFT", fn_bak, 0);
-   build_path3_s(p_swp, drv, "DCIM", g_ps_last_dir, "_PSWP.TMP");
-   (void)r5_native_fsys_remove(p_swp);
-   if (!copy_file_io(io, g_ps_last_jpg, p_bak) && !copy_file_io(io, src61, p_swp)) {
-    (void)r5_native_fsys_remove(g_ps_last_jpg);
-    if (r5_native_fsys_rename(p_swp, g_ps_last_jname)) {
-     (void)copy_file_io(io, p_bak, g_ps_last_jpg);
-     (void)r5_native_fsys_remove(p_swp);
-    }
-   } else {
-    (void)r5_native_fsys_remove(p_swp);
-   }
+   build_path3_s(p_bak, use_drv, "PXSHIFT", fn_bak, 0);
+   swap_rc = safe_album_swap(use_drv, g_ps_last_dir, g_ps_last_jpg, g_ps_last_jname,
+                             src61, p_bak, "_PSWP.TMP", "_PB0_", "_PB1_", io);
   }
+  int ren_failed = (arg_full && rn_full != 0) || (arg_61 && rn_61 != 0);
   if (log_fn) {
-   uint32_t ov[6] = { mode, st.shot_count, st.out_w, st.out_h, st.out_bytes ? st.out_bytes : st.preview_bytes, st.motion_permille };
-   (void)log_fn((unsigned)drv, "PXSHIFT_OK", arg_full ? fn_full : fn_61, 0, ov, 6);
+   if (ren_failed) {
+    const char *bad_name = (arg_full && rn_full != 0) ? fn_full : fn_61;
+    uint32_t rv[5] = { mode, use_shots, (uint32_t)rn_full, (uint32_t)rn_61, (uint32_t)swap_rc };
+    (void)log_fn((unsigned)use_drv, "PXSHIFT_ERR_REN", bad_name, R5_UHDR_ERR_IO, rv, 5);
+   } else {
+    uint32_t ov[7] = { mode, st.shot_count, st.out_w, st.out_h,
+                       st.out_bytes ? st.out_bytes : st.preview_bytes, st.motion_permille,
+                       (uint32_t)(unsigned char)use_drv };
+    (void)log_fn((unsigned)use_drv, swap_rc ? "PXSHIFT_OK_NOSWP" : "PXSHIFT_OK",
+                 arg_full ? fn_full : fn_61, swap_rc, ov, 7);
+   }
   }
  } else {
   (void)r5_native_fsys_remove(tmp_full);
   (void)r5_native_fsys_remove(tmp_61);
   if (log_fn) {
    uint32_t ev[4] = { mode, use_shots, st.out_w, st.out_h };
-   (void)log_fn((unsigned)drv, (rc == R5_UHDR_CANCELED) ? "PXSHIFT_CANCEL" : "PXSHIFT_ERR",
+   (void)log_fn((unsigned)use_drv, (rc == R5_UHDR_CANCELED) ? "PXSHIFT_CANCEL" : "PXSHIFT_ERR",
                 g_ps_last_aname, rc, ev, 4);
   }
  }
 
- g_ps_group_id = 0; g_ps_total = 0; g_ps_mask = 0; g_ps_last_jpg[0] = 0; g_ps_last_jname[0] = 0;
+ g_ps_group_id = 0; g_ps_total = 0; g_ps_drv = 0; g_ps_mask = 0; g_ps_last_jpg[0] = 0; g_ps_last_jname[0] = 0;
  return 1;
 }
 
-static void flush_fstack_burst(char drv, const r5_uhdr_io *io, r5_stack_log_fn log_fn) {
+static void flush_fstack_burst(char expected_drv, const r5_uhdr_io *io, r5_stack_log_fn log_fn) {
  uint32_t mode = LOAD(&g_fs_mode);
  uint32_t cnt = g_fs_cnt;
+ uint32_t dropped = g_fs_dropped;
  uint32_t any_seq = g_fs_any_seq;
- g_fs_cnt = 0; g_fs_any_seq = 0;
+ char use_drv = g_fs_drv;
+ g_fs_cnt = 0; g_fs_dropped = 0; g_fs_any_seq = 0; g_fs_drv = 0;
 
  if (!mode || !io) return;
  if (cnt < 3u && !(cnt == 2u && any_seq)) return; /* Single normal shot -> ignore silently */
+ if (!use_drv || (expected_drv && use_drv != expected_drv)) {
+  if (log_fn) {
+   uint32_t mv[3] = { mode, (uint32_t)(unsigned char)use_drv, (uint32_t)(unsigned char)expected_drv };
+   (void)log_fn((unsigned)(use_drv ? use_drv : expected_drv), "FSTACK_DRV_MISMATCH",
+                g_fs_last_jname, R5_UHDR_ERR_IO, mv, 3);
+  }
+  return;
+ }
 
- char fdir[24]; build_path3_s(fdir, drv, "FSTACK", 0, 0);
+ char fdir[24]; build_path3_s(fdir, use_drv, "FSTACK", 0, 0);
  (void)r5_native_fsys_mkdir(fdir);
 
  char fn_out[32], tmp_out[64], fin_out[64];
  build_prefixed_name(fn_out, "FS_", g_fs_last_jname, ".JPG");
- build_path3_s(tmp_out, drv, "FSTACK", "_FS.TMP", 0);
- build_path3_s(fin_out, drv, "FSTACK", fn_out, 0);
+ build_path3_s(tmp_out, use_drv, "FSTACK", "_FS.TMP", 0);
+ build_path3_s(fin_out, use_drv, "FSTACK", fn_out, 0);
  (void)r5_native_fsys_remove(tmp_out);
 
  const char *ptrs[R5_FSTACK_MAX_FRAMES];
  for (uint32_t i = 0; i < cnt; i++) ptrs[i] = g_fs_paths[i];
 
  if (log_fn) {
-  uint32_t sv[3] = { mode, cnt, (g_fs_w << 16) | (g_fs_h & 0xffffu) };
-  (void)log_fn((unsigned)drv, "FSTACK_START", g_fs_last_jname, 0, sv, 3);
+  uint32_t sv[5] = { mode, cnt, (g_fs_w << 16) | (g_fs_h & 0xffffu), dropped, (uint32_t)(unsigned char)use_drv };
+  (void)log_fn((unsigned)use_drv, "FSTACK_START", g_fs_last_jname, 0, sv, 5);
  }
 
  r5_fstack_stats st;
@@ -629,37 +742,39 @@ static void flush_fstack_burst(char drv, const r5_uhdr_io *io, r5_stack_log_fn l
  int rc = r5_fstack_process_ex(io, ptrs, cnt, full_res, strength, tmp_out, &st);
  if (rc == R5_UHDR_OK) {
   (void)r5_native_fsys_remove(fin_out);
-  if (!r5_native_fsys_rename(tmp_out, fn_out)) {
-   /* Mode 6 (相册直看): backup last shot to FSTACK/ORIG_xxx.JPG and atomic same-dir swap into DCIM! */
+  int rn_rc = r5_native_fsys_rename(tmp_out, fn_out);
+  if (rn_rc == 0) {
+   int swap_rc = 0;
+   /* Mode 6 (相册直看): backup last shot to FSTACK/ORIG_xxx.JPG and atomic same-dir swap on use_drv! */
    if (mode == 6u && g_fs_dir[0] && g_fs_last_jname[0]) {
     const char *last_slot = g_fs_paths[cnt - 1u];
-    char fn_bak[32], p_bak[64], p_swp[64];
+    char fn_bak[32], p_bak[64];
     build_prefixed_name(fn_bak, "ORIG_", g_fs_last_jname, ".JPG");
-    build_path3_s(p_bak, drv, "FSTACK", fn_bak, 0);
-    build_path3_s(p_swp, drv, "DCIM", g_fs_dir, "_FSWP.TMP");
-    (void)r5_native_fsys_remove(p_swp);
-    if (!copy_file_io(io, last_slot, p_bak) && !copy_file_io(io, fin_out, p_swp)) {
-     (void)r5_native_fsys_remove(last_slot);
-     if (r5_native_fsys_rename(p_swp, g_fs_last_jname)) {
-      (void)copy_file_io(io, p_bak, last_slot);
-      (void)r5_native_fsys_remove(p_swp);
-     }
-    } else {
-     (void)r5_native_fsys_remove(p_swp);
-    }
+    build_path3_s(p_bak, use_drv, "FSTACK", fn_bak, 0);
+    swap_rc = safe_album_swap(use_drv, g_fs_dir, last_slot, g_fs_last_jname,
+                              fin_out, p_bak, "_FSWP.TMP", "_FB0_", "_FB1_", io);
    }
    if (log_fn) {
-    uint32_t ov[6] = { mode, st.frame_count, st.out_w, st.out_h, st.out_bytes, (uint32_t)st.max_scale_ppm };
-    (void)log_fn((unsigned)drv, "FSTACK_OK", fn_out, 0, ov, 6);
+    if (dropped > 0u) {
+     uint32_t tv[3] = { mode, cnt, dropped };
+     (void)log_fn((unsigned)use_drv, "FSTACK_TRUNC", fn_out, 0, tv, 3);
+    }
+    uint32_t ov[7] = { mode, st.frame_count, st.out_w, st.out_h, st.out_bytes,
+                       (uint32_t)st.max_scale_ppm, (uint32_t)(unsigned char)use_drv };
+    (void)log_fn((unsigned)use_drv, swap_rc ? "FSTACK_OK_NOSWP" : "FSTACK_OK", fn_out, swap_rc, ov, 7);
    }
   } else {
    (void)r5_native_fsys_remove(tmp_out);
+   if (log_fn) {
+    uint32_t rv[3] = { mode, cnt, (uint32_t)rn_rc };
+    (void)log_fn((unsigned)use_drv, "FSTACK_ERR_REN", fn_out, R5_UHDR_ERR_IO, rv, 3);
+   }
   }
  } else {
   (void)r5_native_fsys_remove(tmp_out);
   if (log_fn) {
    uint32_t ev[2] = { mode, cnt };
-   (void)log_fn((unsigned)drv, (rc == R5_UHDR_CANCELED) ? "FSTACK_CANCEL" : "FSTACK_ERR",
+   (void)log_fn((unsigned)use_drv, (rc == R5_UHDR_CANCELED) ? "FSTACK_CANCEL" : "FSTACK_ERR",
                 g_fs_last_jname, rc, ev, 2);
   }
  }
@@ -675,14 +790,16 @@ int r5_stack_on_new_jpg(char drv, const char *dname, const char *jname,
  if (r5_jpg_read_stack_meta(io, jpg_path, &jm) != R5_UHDR_OK) return 0;
  if (jm.is_pixelshift) return 0; /* Handled by Pixel Shift */
 
- /* If folder/size changed or > 10s elapsed since previous burst shot, flush prior burst first */
+ /* If source drive, folder, or dimensions changed (or > 10s gap), flush prior burst on ITS OWN g_fs_drv! */
  if (g_fs_cnt > 0u &&
-     (!str_eq_s(dname, g_fs_dir) || jm.width != g_fs_w || jm.height != g_fs_h ||
+     (drv != g_fs_drv || !str_eq_s(dname, g_fs_dir) || jm.width != g_fs_w || jm.height != g_fs_h ||
       (now_ms - g_fs_last_ms) > 10000u)) {
-  flush_fstack_burst(drv, io, log_fn);
+  flush_fstack_burst(g_fs_drv, io, log_fn);
  }
 
  if (g_fs_cnt == 0u) {
+  g_fs_drv = drv;
+  g_fs_dropped = 0u;
   copy_str_s(g_fs_dir, dname, sizeof(g_fs_dir));
   g_fs_w = jm.width;
   g_fs_h = jm.height;
@@ -694,15 +811,24 @@ int r5_stack_on_new_jpg(char drv, const char *dname, const char *jname,
   copy_str_s(g_fs_last_jname, jname, sizeof(g_fs_last_jname));
   g_fs_last_ms = now_ms;
   if (jm.seq_num > 0u) g_fs_any_seq = 1u;
+  return (g_fs_cnt >= 2u) ? 1 : 0;
  }
- return (g_fs_cnt >= 2u) ? 1 : 0;
+ /* Exceeded 48-frame memory cap: record overflow, defer flush until burst finishes,
+  * and return 0 (NOT absorbed into stack!) rather than silently reporting absorbed. */
+ g_fs_dropped++;
+ g_fs_last_ms = now_ms;
+ if (g_fs_dropped == 1u && log_fn) {
+  uint32_t cv[3] = { mode, g_fs_cnt, g_fs_dropped };
+  (void)log_fn((unsigned)g_fs_drv, "FSTACK_CAP48", jname, 0, cv, 3);
+ }
+ return 0;
 }
 
 void r5_stack_idle_tick(char drv, const r5_uhdr_io *io, uint32_t now_ms,
                         r5_stack_log_fn log_fn) {
- if (g_fs_cnt > 0u && (now_ms - g_fs_last_ms) >= 1600u) {
-  flush_fstack_burst(drv, io, log_fn);
+ if (g_fs_cnt > 0u && g_fs_drv != 0 && drv == g_fs_drv && (now_ms - g_fs_last_ms) >= 2600u) {
+  flush_fstack_burst(g_fs_drv, io, log_fn);
  }
 }
 
-#endif /* !R5_STACK_HOST_TEST */
+#endif /* !R5_STACK_HOST_TEST || R5_STACK_SIM_TEST */

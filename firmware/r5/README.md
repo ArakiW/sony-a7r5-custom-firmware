@@ -1,24 +1,35 @@
-# Sony A7R V 4.76：稳定版审计与加固候选
+# Sony A7R V 4.85：完整源码与唯一构建入口
 
-基于 `flicker-fix-473`（4.73）派生，以官方 R5 4.00 原始固件为唯一二进制输入，不以任何历史定制固件作为构建输入。
+以官方 R5 4.00 原始固件（及 A7CR 2.01 供体输入）为唯一二进制输入，不以任何历史定制固件作为构建输入。完整环境准备、密钥生成与报错排查请直接查看 **[中文一站式构建与刷写指南](../../docs/GUIDE.md)**。
 
-## 相对 4.73 的全部实证修复与清理
+## 唯一构建入口
 
-1. **自定义滤镜（CP）**
-   - `cp/grid_owners.c`：修复 `replace()` 多核并发首次插槽时的重复槽位 TOCTOU 竞态（改为单次遍历 `find(addr, &empty)` + 单次 CAS 失败重查）。
-   - `cp/grid_owners.c`：修复 `od_grid_forget_range()` 跳过 `BUSY` 瞬态槽位导致的野地址与代际引用泄漏。
-   - `cp/grid_owners.h`：移除未使用的 `reserved` 字段（BSS 192 B → 128 B）。
-   - `cp/control.h`、`cp/grid.c`：按官方 4.00 `0x2312f4..0x23134c` 语义将 `OD_STATE->grid_built` 扩展为 `[4][3]`（按 `camera` 与 `index = 0..2` 分别跟踪 3 块 1,620 B 缓冲区），补齐 `index < 3` 校验，并全面原子化读写与释放屏障。
-   - `cp/receive.c`：精简与 AP `r5_filter_file.c` 重复的 `name_valid()` UTF-8 码点解码（保留非空、无控制字符、NUL 结尾、尾部清零及全部参数/CRC32 校验）；叠加 `aspect_resident.S` 与 `r5_sound_guard_hooks.S` 死代码清理，CP 常驻区占用降至 **7,952 / 8,064 B**（裕量 112 B）。
-2. **扩展裁切比例（AP / AVCAM / MPR）**
-   - `ap/shared/r5_aspect_persist.c`：修复 `r5_aspect_save()` 并发保存直接返回 `-7` 丢弃最新选择的隐患，改为原子暂存最新值由持锁线程补写落盘。
-   - `ap/shared/r5_aspect_menu.c`：将 `initialized` 标志改为原子 acquire/release。
-   - `ap/shared/ap_playback_zoom.S`：为 `aspect_playback_zoom_eligible` 入口增加 `cbz x0, .Lineligible` 空指针保护。
-   - `build_support/nonfilter/source/avcam_heif.c`、`mpr_jpeg_metadata.c`、`mpr_raw_metadata.c` 与 `ap/shared/ap_playback_zoom.S`、`ap_still_size.S`、`ap_playback_badge.S`：统一补齐 APS-C S 档（`3120×2080`）对应的 4 组精确裁切尺寸（`3120×1928`、`3120×1304`、`2608×2080`、`3120×1688`）。
-3. **自定义音频（AP）**
-   - `ap/shared/r5sound_runtime.c`：`run.fault` 与 `run.token` 跨线程读写原子化；清理恒 0 死三目分支与重复 `r5ss_configure()`。
-   - `ap/shared/r5sound_store.c`：`read_file()` / `remove_file()` 补齐 `d->api.error_number()` 空指针保护。
-   - `ap/shared/r5_shutter_scheduler.c`：`r5ss_expose()` 对 `s->fault` 改为原子 acquire 加载。
-   - `ap/shared/r5_shutter_ap.c`：删除未使用的死变量 `exposure_serial`。
-4. **验证管线**
-   - `run_checks.py`：纳入 CP 侧 `tests/generation.c` 与 `tests/submit.c`（ASan + UBSan）。
+```sh
+python3 -m pip install -r firmware/r5/requirements.txt
+python3 firmware/r5/build.py \
+  --inputs /path/to/inputs.json \
+  --a7cr-dat /path/to/A7CR_2.01_BODYDATA.DAT \
+  --donor-cache /path/to/donor-cache \
+  --output /path/to/new-output \
+  --stage all
+```
+
+- **构建所需外部材料**：官方 R5 4.00 / A7CR 2.01 升级包、`clang`、`e2fsck`、Python 依赖，以及用户本机自建（或已有）的 RSA-2048 签名密钥对（`inputs.json` 中 `sony_public_key` 可省略）。
+- **源码锁与构建阶段**：`sources.lock.json`（227 项）、`validation.lock.json`；阶段依次为 `00-host-checks` → `01-ap` → `02-cp` → `02b-waveform-v2` → `02c-af-port` → `03-retained-features` → `04-partitions` → `05-package`（`BODYDATA.DAT`）。
+
+## 当前 4.85 核心功能与模块
+
+1. **自定义滤镜与三光源（AP / CP）**
+   - 30 槽自定义滤镜（AP + CP 全链路 1..30 槽，支持相机 + 录像叠标 `\ue662` 与 Fn 24 槽跨版本保持）。
+   - FL2 / FL3（含 FL3 Profile 48 槽 `[6]` 576B Gamma 表搬迁至 `SOUND` RX 尾区 `0x01a3adc0` 修复）、全 12 区域 GL 模板 R6 ST 三光源（B + A1 + A2）。
+2. **扩展裁切比例与自定义音频（AP / AVCAM / MPR）**
+   - 扩展纵横比（65:24 / 2.39:1 / 5:4 / 4:5，4.85 将行 ID 迁至 `0x1684` 修复与滤镜菜单 `0x1660` 冲突）、双格式（RAW / JPEG / HEIF）与 APS-C S 档精确裁切尺寸。
+   - 异步 Start / Stop 音频与重启恢复（`r5sound_runtime.c`、`r5_shutter_scheduler.c`）。
+3. **实时曝光波形图 V2 与信息与水平仪（`waveform/`）**
+   - 4.85 Plan-B 轻量化渲染（45 bins / 960 Sprite 槽 / 5×2 调色板 / AP 隔帧渲染 / 波形关闭时 CP 恢复原厂直通 / 指数退避重同步）、竖拍方向同步及「显示选项 → 信息与水平仪」开关（LCD + EVF 6 处 DISP 钩子）。
+4. **AI Auto 主体识别、ADAM AI 升级与 A 口对焦（`af_port/`）**
+   - 移植 A7CR 2.01 AI Auto 主体识别与 A 口 LA-EA5 / 副厂镜头 AF 兼容过滤解除；4.85 新增 A7CR/FX2 ADAM 运行时升级（颈部遮挡 KP 14/15 眼部补救 + 候选框仿射裁剪缩放修正）。
+5. **副厂矫正：分镜头白平衡校准（`ap/r5_lenswb.c`、`tools/lenswb-studio/`）**
+   - 菜单位置：`镜头补偿 → 失真补偿下方 → 副厂矫正`（`0x638` / 行 ID `0x1680`）；SD 卡根目录冷启动导入 `LENSWB.BIN`，支持热唤醒快速同步与跨原厂镜头切换自动恢复。
+6. **LCD 屏幕硬件校色 DCL3 v3（`ap/r5_dcal.c`、`common/r5_dcal_proto.h`、`waveform/`）**
+   - 菜单位置：`设置 → 取景器/显示屏 → 屏幕校色`（`0x639` / 行 ID `0x1682`）；冷启动导入 864B `DCL3` v3 `DCAL.BIN`（严格断代，不再兼容旧 800B `DCL2` v2，与 eMMC 相同则保留菜单开关），CP 侧部署 12 处 VPH P1 硬件钩子（在原有 Gain/MTX2/Gamma/Chroma4Q/Enh8 基础上新增片上 CABC 主引擎 `0x0052fb70..82`、CABC 子块 `0x00ba0bb0/d4` 与 YCbCr→RGB `0x005312e2`），统一采用 seqlock 快照与 12 钩子对称 `evf_active` 追踪，EVF 保持 100% 原厂直通。

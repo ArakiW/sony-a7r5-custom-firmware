@@ -62,6 +62,7 @@ void r5_pro_boot(void);
 void r5_pro_service(void);
 int r5_pro_inbound(const uint8_t *p, uint32_t source);
 void r5_pro_spot_poll(void);
+int r5_pro_any_sd_job_configured(void);
 int r5_pro_any_sd_job_enabled(void);
 
 /* LiveView overlay state snapshots (lock-free, GUI thread safe) */
@@ -111,9 +112,17 @@ void r5_pro_tick_diag(char drv, r5_pro_log_fn log_fn);
 void r5_pro_on_new_jpg(char drv, const char *dname, const char *jname,
                        const char *jpg_path, int has_arw, const r5_uhdr_io *io, r5_pro_log_fn log_fn);
 
-/* Pure testable math helpers */
+/* Pure testable math & file-safety helpers */
 void r5_pro_compute_spot_hud(uint8_t mode, uint8_t ire, uint8_t flags, uint8_t phase,
                              const uint16_t c[4], const uint16_t wb[3],
                              struct r5_pro_spot_snap *out);
+int r5_pro_copy_file_io(const r5_uhdr_io *io, const char *src_path, const char *dst_path);
+int r5_pro_mexp_commit_shot2(char drv, const char *dname, const char *jname,
+                             const char *jpg_path, int has_arw,
+                             const char *p_swp, const char *dst_path,
+                             const r5_uhdr_io *io,
+                             int (*rm_fn)(const char *),
+                             int (*rn_fn)(const char *, const char *),
+                             uint32_t *out_album_ok, int *out_bak_warn, int *out_kept_both);
 
 #endif

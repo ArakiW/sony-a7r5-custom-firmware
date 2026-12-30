@@ -23,13 +23,13 @@ r5ss_cp_sound_page_error:
  ldr r1,=0x1a3a63e
  cmp r2,r1
  bne .Lbad
+ subw r12,r1,#0x63e
+ add.w r1,r1,#0x69000
  ldr r2,[r0,#0x28c]
- ldr r1,=0x1aa363e
  cmp r2,r1
  bne .Lbad
  mov r0,#-1
  ldr r3,=0xedb88320
- ldr r12,=0x1a3a000
  movw r1,#4096
 .Lbyte:
  ldrb r2,[r12],#1

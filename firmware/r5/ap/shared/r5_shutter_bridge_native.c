@@ -66,7 +66,8 @@ static int query(unsigned op,uint8_t*out,uint64_t physical,uint32_t bytes){
  STORE(&serial,serial+1);p[0]=R5SS_SNAPSHOT_CLASS;p[1]=1;p[2]=(uint8_t)op;p[3]=32;
  bridge_put(p+4,R5SS_SNAPSHOT_MAGIC);bridge_put(p+8,serial);bridge_put(p+12,LOAD(&tag));
  if(op==R5SS_SNAPSHOT_RETIRE_QUERY)bridge_put(p+16,baseline);
- if(op==R5SS_SNAPSHOT_GAIN_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND_GAIN_ONLY){
+ if(op==R5SS_SNAPSHOT_GAIN_BIND||op==R5SS_SNAPSHOT_GAIN_BIND_MOVIE||
+    op==R5SS_SNAPSHOT_FOCUS_BIND||op==R5SS_SNAPSHOT_FOCUS_BIND_GAIN_ONLY){
   bridge_put(p+16,(uint32_t)physical);bridge_put(p+20,(uint32_t)(physical>>32));bridge_put(p+24,bytes);
  }
  bridge_put(p+28,crc(p,32));
@@ -158,11 +159,21 @@ int r5ss_native_retirement_poll(uint32_t kind){
  stop_ready=(bridge_get(p+176)&bridge_get(p+180)&1u)!=0;
  return 1;
 }
-int r5ss_native_gain_bind17(uint64_t physical,uint32_t bytes){
- uint8_t p[R5SS_SNAPSHOT_REPLY_BYTES];if(!physical||!bytes||active||query(R5SS_SNAPSHOT_GAIN_BIND,p,physical,bytes))return -1;
+int r5ss_native_gain_bind17_mode(uint64_t physical,uint32_t bytes,uint32_t movie_mode){
+ uint8_t p[R5SS_SNAPSHOT_REPLY_BYTES];
+ unsigned op=movie_mode?R5SS_SNAPSHOT_GAIN_BIND_MOVIE:R5SS_SNAPSHOT_GAIN_BIND;
+ if(!physical||!bytes||active||query(op,p,physical,bytes))return -1;
  uint64_t actual=(uint64_t)bridge_get(p+160)|((uint64_t)bridge_get(p+164)<<32);
  if(bridge_get(p+188)!=1||bridge_get(p+60)!=2||actual!=physical||bridge_get(p+168)!=bytes)return -1;
  return bridge_get(p+184)==1?0:1;
+}
+int r5ss_native_gain_bind17(uint64_t physical,uint32_t bytes){
+ return r5ss_native_gain_bind17_mode(physical,bytes,0u);
+}
+int r5ss_native_gain_unbind17(void){
+ uint8_t p[R5SS_SNAPSHOT_REPLY_BYTES];
+ if(query(R5SS_SNAPSHOT_GAIN_UNBIND,p,0,0))return -1;
+ return bridge_get(p+184)==1?0:-1;
 }
 int r5ss_native_resume_check17(uint64_t physical,uint32_t bytes,uint32_t *registered){
  uint32_t before=~0u,after=~0u;uint8_t p[R5SS_SNAPSHOT_REPLY_BYTES];

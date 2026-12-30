@@ -4,6 +4,10 @@
 #include "ui_preview.h"
 #include "r5_pro_tools.h"
 #include "r5_fn_pages.h"
+#include "r5_filter_menu423.h"
+#include "r5_runtime_session.h"
+extern unsigned r5_filter_selected(void);
+extern unsigned r5_filter_pending(void);
 
 extern void r5_ui_native_guide_producer(void *, void *, void *, const void *);
 extern void r5_ui_native_guide_body(void *, void *, void *, const void *);
@@ -33,10 +37,16 @@ static uint32_t g_ui_diag_produce_cnt;
 static uint32_t g_ui_diag_update_cnt;
 static uint32_t g_ui_diag_tick_fires;
 static uint32_t g_ui_diag_last_disp;
+static uint32_t g_clook_sync_epoch;
 
 void r5_ui_gui_tick(void) {
     r5_ui_native_gui_tick_orig();
     r5_fn_ui_tick();
+    uint32_t ep = r5_session_epoch();
+    if (ep && ep != g_clook_sync_epoch && r5_filter_selected() && !r5_filter_pending()) {
+        g_clook_sync_epoch = ep;
+        r5_filter_ensure_neutral_clook();
+    }
     uint32_t rev = r5_pro_overlay_revision();
     if (rev != g_pro_gui_tick_rev) {
         uint32_t active = (uint32_t)r5_pro_any_overlay_active();
