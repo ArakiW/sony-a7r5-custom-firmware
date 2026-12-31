@@ -45,10 +45,10 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 def save(name, report):
-    (OUT / 'evidence' / name).write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n')
+    (OUT / 'evidence' / name).write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
 
 def load(name):
-    return json.loads((OUT / 'evidence' / name).read_text())
+    return json.loads((OUT / 'evidence' / name).read_text(encoding='utf-8'))
 
 class OuterWriter:
     def __init__(self, stream):
@@ -244,5 +244,5 @@ def build_package():
             'Current installed version and updater trust have not been read back after the incident; same-version checks are original.',
             'The original conditional CP NOR update chain is preserved; physical NOR contents are not verified by this offline build.',
         ])
-    (OUT/'verification.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')
+    (OUT/'verification.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n',encoding='utf-8',newline='\n')
     print(json.dumps({k:report[k] for k in ('state','output','output_bytes','output_sha256')},ensure_ascii=False),flush=True)

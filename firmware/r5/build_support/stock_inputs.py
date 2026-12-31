@@ -29,7 +29,7 @@ def identity(path):
 def save(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def load_inputs(path, *, signing=False):
@@ -40,7 +40,7 @@ def load_inputs(path, *, signing=False):
     for key, value in values.items():
         p = Path(value).expanduser()
         paths[key] = (p if p.is_absolute() else (base_dir / p)).resolve()
-    locked = json.loads((HERE / 'inputs.lock.json').read_text())
+    locked = json.loads((HERE / 'inputs.lock.json').read_text(encoding='utf-8'))
     for key, expected in locked.items():
         actual = paths.get(key)
         if key == 'sony_public_key' and (actual is None or not actual.is_file()):

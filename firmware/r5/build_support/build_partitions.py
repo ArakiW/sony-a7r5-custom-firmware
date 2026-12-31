@@ -81,7 +81,7 @@ def main():
     if out.exists():
         parser.error('Output must be a new directory')
     components = {name.upper(): getattr(args, name).resolve() for name in ('ap', 'cp', 'avcam', 'mpr')}
-    resources = json.loads((args.resources / 'manifest.json').read_text())
+    resources = json.loads((args.resources / 'manifest.json').read_text(encoding='utf-8'))
     assert resources['passed'] and resources['file_count'] == 70
     assert resources['text_runtime_ids'] == [hex(v) for v in range(0x0200ab4c, 0x0200ab50)]
     out.mkdir(parents=True)
@@ -123,7 +123,7 @@ def main():
     checker = args.e2fsck
     if checker is not None and checker.is_file():
         checked = subprocess.run([str(checker), '-fn', str(parts / 'nflasha15')], capture_output=True, text=True)
-        (evidence / 'nflasha15.e2fsck.log').write_text(checked.stdout + checked.stderr)
+        (evidence / 'nflasha15.e2fsck.log').write_text(checked.stdout + checked.stderr, encoding='utf-8', newline='\n')
         assert checked.returncode == 0, 'Derived ext2 failed read-only e2fsck'
         receipt['e2fsck_readonly_passed'] = True
     else:

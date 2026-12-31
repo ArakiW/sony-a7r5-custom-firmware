@@ -23,7 +23,7 @@ def inventory():
 
 
 def check():
-    expected = json.loads(LOCK.read_text())
+    expected = json.loads(LOCK.read_text(encoding='utf-8'))
     actual = inventory()
     if actual != expected:
         missing = sorted(expected.keys() - actual.keys())
@@ -43,7 +43,7 @@ if __name__ == '__main__':
         from validation465 import load_validation
         load_validation(HERE / 'validation.lock.json')
         rows = inventory()
-        LOCK.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + '\n')
+        LOCK.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
     else:
         rows = check()
     print(json.dumps(dict(passed=True, source_files=len(rows), written=args.write)))

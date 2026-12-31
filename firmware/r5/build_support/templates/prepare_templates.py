@@ -93,7 +93,7 @@ class Field:
 
 
 def colour_fields(extra_updates=None):
-    rows=json.loads((ROOT/'dependencies/colour_fields.json').read_text())
+    rows=json.loads((ROOT/'dependencies/colour_fields.json').read_text(encoding='utf-8'))
     fields=tuple(Field(r['key'],r['offset'],bytes.fromhex(r['hex']),r['purpose']) for r in rows)
     require(len(fields)==13 and sum(len(f.data) for f in fields)==3130,'Colour contract mismatch')
     return fields
@@ -254,7 +254,7 @@ def build_templates(source_tar, output_dir, extra_updates=None, *, expected_arch
          'tar_offset_data': by[name].offset_data}
         for name, path in replacements.items()]
     output_manifest.parent.mkdir(parents=True, exist_ok=True)
-    output_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
+    output_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
     return replacements, manifest
 
 

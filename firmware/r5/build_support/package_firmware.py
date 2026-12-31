@@ -53,7 +53,7 @@ def main():
         check()
     validation = load_validation(HERE.parent / 'validation.lock.json') if (is_full and not args.skip_validation_lock) else None
     config = load_inputs(args.inputs, signing=True)
-    report = json.loads((args.build / 'build.json').read_text())
+    report = json.loads((args.build / 'build.json').read_text(encoding='utf-8'))
     component_hash_diffs = {}
     if validation is not None:
         component_hash_diffs = match_components(validation, report['components'], strict=args.strict_component_hashes)
@@ -86,7 +86,7 @@ def main():
             {key: path.stat().st_size for key, path in mapping.items()})
         assert len(changes) == 4
         sums = out / 'part_image.sum'
-        sums.write_text(text)
+        sums.write_bytes(text.encode('ascii'))
         replacements[sum_name] = sums
         if ai_af_on:
             ap_dmm_name = '0800_appli/setting/DmmCfg.bin'
@@ -101,7 +101,7 @@ def main():
             )
             assert len(appli_changes) == 1
             appli_sums = out / 'appli.sum'
-            appli_sums.write_text(appli_text)
+            appli_sums.write_bytes(appli_text.encode('ascii'))
             replacements[appli_sum_name] = appli_sums
     tpl_replacements, tpl_manifest = build_templates(config['original_tar'], out / 'templates')
     assert tpl_manifest['passed'] and tpl_manifest['count'] == 12
@@ -152,7 +152,7 @@ def main():
     original_digest = package.digest_file
     package.digest_file = lambda path: archive_sha if path is overlay else original_digest(path)
     package.build_package()
-    receipt = json.loads((out / 'verification.json').read_text())
+    receipt = json.loads((out / 'verification.json').read_text(encoding='utf-8'))
     status = (validation.get('release_status', 'reviewed_offline') if validation else 'modular_custom_offline')
     receipt.update(state=('OFFLINE_SIGNED_UNVERIFIED_CANDIDATE' if status == 'unverified_candidate'
                           else 'OFFLINE_VERIFIED_LOCAL_PACKAGE_CAMERA_UNTESTED'),

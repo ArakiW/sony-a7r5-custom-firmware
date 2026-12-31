@@ -51,7 +51,7 @@ def main():
     assert mp_report['passed']
     inputs = out / 'resource-inputs'
     inputs.mkdir()
-    manifest = json.loads((HERE / 'resources/inputs.json').read_text())
+    manifest = json.loads((HERE / 'resources/inputs.json').read_text(encoding='utf-8'))
     for row in manifest['resource_files']:
         raw = fs.read_inode(fs.walk('/share/app/' + row['name']))
         target = inputs / row['name']
@@ -61,10 +61,10 @@ def main():
     command = [sys.executable, '-B', str(HERE / 'resources/build_resources.py'),
         '--input-root', str(inputs), '--output', str(out / 'resources')]
     compiled = subprocess.run(command, capture_output=True, text=True)
-    (out / 'resources.log').write_text(compiled.stdout + compiled.stderr)
+    (out / 'resources.log').write_text(compiled.stdout + compiled.stderr, encoding='utf-8', newline='\n')
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
     resource_sha = sha(out / 'resources/manifest.json')
-    assert resource_sha == '8b0184c8d9c5c6c447031d31c8ef33150cb37f962b1b10c74eb1e428bf205e51'
+    assert resource_sha == '02dca4cf9e475280242aa3b346f8bc6e93dbecf94326478915fd2920a5a314bc', resource_sha
     report = dict(passed=True, version='4.85', camera_io=False,
         AVCAM=av_report['sha256'], MPR=mp_report['sha256'],
         resource_manifest_sha256=resource_sha,

@@ -18,7 +18,7 @@ HEX = re.compile(r'[0-9a-f]{64}')
 
 
 def load_validation(path):
-    receipt = json.loads(Path(path).read_text())
+    receipt = json.loads(Path(path).read_text(encoding='utf-8'))
     status = receipt.get('release_status', 'reviewed_offline')
     candidate = status == 'unverified_candidate'
     if not (status in ('reviewed_offline', 'unverified_candidate')

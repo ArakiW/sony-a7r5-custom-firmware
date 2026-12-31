@@ -344,7 +344,7 @@ def main():
     if not __debug__:
         parser.error('Do not run with -O')
     require(not args.output.exists(), 'Output must not exist')
-    manifest = json.loads((HERE / 'inputs.json').read_text())
+    manifest = json.loads((HERE / 'inputs.json').read_text(encoding='utf-8'))
     blobs = {}
     for row in manifest['resource_files']:
         source = args.input_root / row['name']
@@ -367,7 +367,7 @@ def main():
         limits=['Components require AP/CP and partition integration before use.',
                 'LZ decoding here is a host model; native resource selection is checked separately.',
                 'No physical LCD or camera output is claimed.'])
-    (args.output / 'manifest.json').write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n')
+    (args.output / 'manifest.json').write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
     print(json.dumps(dict(passed=True, files=len(rows), output=str(args.output))))
 
 
