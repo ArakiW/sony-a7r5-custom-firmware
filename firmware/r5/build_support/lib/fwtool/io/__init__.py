@@ -47,16 +47,20 @@ class ChunkedFile(object):
 
   try:
    while n < 0 or len(self._buffer) < n:
-    self._buffer += next(self._chunks)
+    self._buffer.extend(next(self._chunks))
   except StopIteration:
    if self._size >= 0 and self._pos + len(self._buffer) < self._size:
     raise Exception('Not enough bytes returned')
   if self._size >= 0 and self._pos + len(self._buffer) > self._size:
    raise Exception('Too many bytes returned')
 
-  contents = self._buffer if n < 0 else self._buffer[:n]
+  if n < 0 or n >= len(self._buffer):
+   contents = bytes(self._buffer)
+   self._buffer.clear()
+  else:
+   contents = bytes(self._buffer[:n])
+   del self._buffer[:n]
   self._pos += len(contents)
-  self._buffer = self._buffer[len(contents):]
   return contents
 
  def seekable(self):
@@ -66,11 +70,11 @@ class ChunkedFile(object):
   if whence == os.SEEK_SET and pos == 0:
    self._chunks = None
    self._pos = 0
-   self._buffer = b''
+   self._buffer = bytearray()
   elif whence == os.SEEK_END and pos == 0 and self._size >= 0:
    self._chunks = iter(())
    self._pos = self._size
-   self._buffer = b''
+   self._buffer = bytearray()
   else:
    raise Exception('Seeking is not supported')
 

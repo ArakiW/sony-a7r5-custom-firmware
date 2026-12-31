@@ -20,7 +20,7 @@ for _p in (str(R5_ROOT / 'build_support' / 'lib'), str(R5_ROOT / 'build_support'
 
 from a7r5dat.ext2_patch import reader as ext2_reader
 from a7r5dat.fat import FatImage
-from fwtool.sony import dat as sony_dat, fdat as sony_fdat
+from fwtool.sony import constants as sony_constants, dat as sony_dat, fdat as sony_fdat
 
 CP_BASE = 0x108000
 AUTO_BASE = 0x1A3B000
@@ -125,6 +125,53 @@ def verify_donor_bytes(kind: str, data: bytes) -> bytes:
     return data
 
 
+def _decrypt_k8_fast(enc, out_path: Path) -> bool:
+    """Batch 4 MiB AES-CBC + NumPy sum16 decrypt for CXD90057_k8 (~300x faster than block-by-block)."""
+    try:
+        import numpy as np
+        from Cryptodome.Cipher import AES
+    except ImportError:
+        return False
+    enc.seek(-0x110, 2)
+    body_size = enc.tell()
+    iv = enc.read(0x10)
+    if body_size <= 0 or body_size % 1024 != 0:
+        return False
+    ecb = AES.new(sony_constants.key_aes, AES.MODE_ECB)
+    cbc = AES.new(sony_constants.key_cxd90057_k8, AES.MODE_CBC, iv)
+    enc.seek(0)
+    done = 0
+    chunk_bytes = 4 << 20
+    with out_path.open('wb') as wf:
+        while done < body_size:
+            raw = enc.read(min(chunk_bytes, body_size - done))
+            if not raw or len(raw) % 1024 != 0:
+                return False
+            dec = (ecb.decrypt(raw[:512]) + cbc.decrypt(raw[512:])) if done == 0 else cbc.decrypt(raw)
+            words = np.frombuffer(dec, dtype='<u2').reshape(-1, 512)
+            if not bool(np.all((words[:, 1:].sum(axis=1, dtype=np.uint64) & 0xFFFF) == words[:, 0])):
+                return False
+            sizes = words[:, 1] & 0x7FFF
+            ends = words[:, 1] >> 15
+            is_final = (done + len(raw) == body_size)
+            if is_final:
+                if not (bool(np.all(ends[:-1] == 0)) and int(ends[-1]) == 1):
+                    return False
+                last_sz = int(sizes[-1])
+                if (len(sizes) > 1 and not bool(np.all(sizes[:-1] == 1020))) or not (0 < last_sz <= 1020):
+                    return False
+                arr = np.frombuffer(dec, dtype=np.uint8).reshape(-1, 1024)
+                if len(arr) > 1:
+                    wf.write(arr[:-1, 4:].tobytes())
+                wf.write(arr[-1, 4:4 + last_sz].tobytes())
+            else:
+                if not (bool(np.all(ends == 0)) and bool(np.all(sizes == 1020))):
+                    return False
+                wf.write(np.frombuffer(dec, dtype=np.uint8).reshape(-1, 1024)[:, 4:].tobytes())
+            done += len(raw)
+    return True
+
+
 def _extract_a7cr_donor(a7cr_dat: Path) -> dict[str, bytes]:
     """Extract adam_app.bin, cpapp-b.bin, and default.nab from an official A7CR 2.01 BODYDATA.DAT."""
     with tempfile.TemporaryDirectory() as td:
@@ -133,9 +180,11 @@ def _extract_a7cr_donor(a7cr_dat: Path) -> dict[str, bytes]:
         tar_path = tmp / 'a7cr.tar'
         with Path(a7cr_dat).open('rb') as f:
             d = sony_dat.readDat(f)
-            _, stream = sony_fdat.decryptFdat(d.firmwareData)
-            with fdat_path.open('wb') as wf:
-                shutil.copyfileobj(stream, wf, 4 << 20)
+            if not _decrypt_k8_fast(d.firmwareData, fdat_path):
+                d.firmwareData.seek(0)
+                _, stream = sony_fdat.decryptFdat(d.firmwareData)
+                with fdat_path.open('wb') as wf:
+                    shutil.copyfileobj(stream, wf, 4 << 20)
         with fdat_path.open('rb') as f:
             fd = sony_fdat.readFdat(f)
             with tar_path.open('wb') as wf:
@@ -193,7 +242,7 @@ def load_or_extract_donor(a7cr_dat: Path, cache_dir: Path) -> dict:
         'a7cr_dat': str(a7cr_dat),
         'hashes': {k: sha(parts[k]) for k in ('adam', 'cp', 'nab')},
         'sizes': {k: len(parts[k]) for k in ('adam', 'cp', 'nab')},
-    }, indent=2) + '\n')
+    }, indent=2) + '\n', encoding='utf-8', newline='\n')
     return parts
 
 

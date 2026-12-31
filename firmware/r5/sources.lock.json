@@ -1,7 +1,7 @@
 {
   "README.md": "7b84f9c765a5432a94bdcf6939f604e69f14cf9eec8e33fdc1a281757f7e421e",
   "af_port/adam_kp1415_affine.S": "a1ec8729b7572f1a85aa83e8e0427d8b271054f2e30b2b2fb075216056c7fcf6",
-  "af_port/af_overlay.py": "d847f5897f86a06c37ff3311aea1bf8a6fb1d52e29bc637c9c94ddbec55dc333",
+  "af_port/af_overlay.py": "71b11df348c7089709f4fecf0d8d95f0ad472ec66a79e64208bbb4f678674532",
   "af_port/af_recipes.json.xz": "d9f6ca33e46d12565f46f2305ebbb220aea3c5054c281a69c37be7514f46df7c",
   "af_port/apply_af.py": "297daf8103bffd0fdca45762fa8115f2e134457078085bacac67af2b80de437c",
   "ap/README.md": "372eed4e6852d4b496c4b6c08dc6a712cf70d7fc035af6381cc6d8fa099e8bf3",
@@ -162,7 +162,7 @@
   "build_support/lib/fat_reader.py": "a24e86423804532991d24fe8e93878197d2f09ceade479bde307d70199cad1df",
   "build_support/lib/fdat_encrypt.py": "998ab2a83b133131395f0bdd083514a963871cb295cf63fe38120c967e9d876e",
   "build_support/lib/fwtool/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "build_support/lib/fwtool/io/__init__.py": "6981352a7a39e1427555468e11ef301b7e4bc3e40ae02b09e86e05a2d96e6963",
+  "build_support/lib/fwtool/io/__init__.py": "316b8c401edd3e1714f933314c6260ed030e6880568b098473d9bac78d4fe513",
   "build_support/lib/fwtool/sony/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "build_support/lib/fwtool/sony/constants.py": "beaed6b7beb90d8dc513b53640535d5594855fcfaeb183b9504ea22286378cb3",
   "build_support/lib/fwtool/sony/dat.py": "5f5c1324649ee6c1719b14d5fc3b829741daf904c5f79da2ddcab10ef17f8d8e",
